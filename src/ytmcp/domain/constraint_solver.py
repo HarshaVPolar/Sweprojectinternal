@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ytmcp.models import Candidate
+from ytmcp.models import Candidate, SolveResult, SolveSpec
 
 GREEDY_THRESHOLD: int = 10
 
@@ -129,3 +129,190 @@ def reconstruct(table: Knapsack, s: int) -> list[int]:
 
     selected.reverse()
     return selected
+
+
+def greedy_select(
+    pool: Sequence[Candidate],
+    hi: int,
+    cap: int,
+) -> list[Candidate]:
+    selected: list[Candidate] = []
+    ch_counts: dict[str, int] = {}
+    total = 0
+    for cand in pool:
+        if total + cand.duration_s <= hi and ch_counts.get(cand.channel_id, 0) < cap:
+            selected.append(cand)
+            ch_counts[cand.channel_id] = ch_counts.get(cand.channel_id, 0) + 1
+            total += cand.duration_s
+    return selected
+
+
+def enforce_cap(
+    chosen: Sequence[Candidate],
+    pool: Sequence[Candidate],
+    hi: int,
+    cap: int,
+) -> list[Candidate]:
+    ch_counts: dict[str, int] = {}
+    for c in chosen:
+        ch_counts[c.channel_id] = ch_counts.get(c.channel_id, 0) + 1
+
+    if not any(count > cap for count in ch_counts.values()):
+        return list(chosen)
+
+    dropped_ids: set[str] = set()
+    for ch, count in ch_counts.items():
+        if count > cap:
+            ch_cands = [c for c in chosen if c.channel_id == ch]
+            ch_cands.sort(key=lambda c: (-c.relevance, c.video_id))
+            for c in ch_cands[cap:]:
+                dropped_ids.add(c.video_id)
+
+    retained = [c for c in chosen if c.video_id not in dropped_ids]
+    total = sum(c.duration_s for c in retained)
+    retained_counts: dict[str, int] = {}
+    for c in retained:
+        retained_counts[c.channel_id] = retained_counts.get(c.channel_id, 0) + 1
+    selected_ids = {c.video_id for c in retained}
+
+    result = list(retained)
+    for cand in pool:
+        if cand.video_id in selected_ids:
+            continue
+        if total + cand.duration_s <= hi and retained_counts.get(cand.channel_id, 0) < cap:
+            result.append(cand)
+            selected_ids.add(cand.video_id)
+            retained_counts[cand.channel_id] = retained_counts.get(cand.channel_id, 0) + 1
+            total += cand.duration_s
+
+    return result
+
+
+def _evaluate_dp_set(
+    indices: list[int],
+    pool: Sequence[Candidate],
+    hi: int,
+    cap: int,
+) -> tuple[list[Candidate], int]:
+    raw = [pool[i] for i in indices]
+    repaired = enforce_cap(raw, pool, hi, cap)
+    actual_total = sum(c.duration_s for c in repaired)
+    return repaired, actual_total
+
+
+def _find_best_feasible_dp(
+    table: Knapsack,
+    pool: Sequence[Candidate],
+    ulo: int,
+    uhi: int,
+    lo: int,
+    hi: int,
+    target_s: int,
+    cap: int,
+) -> list[Candidate] | None:
+    feasible_candidates: list[tuple[tuple[float, int, tuple[str, ...]], list[Candidate]]] = []
+    for s in range(ulo, uhi + 1):
+        if table.values[s] is not None:
+            indices = reconstruct(table, s)
+            repaired, actual_total = _evaluate_dp_set(indices, pool, hi, cap)
+            if lo <= actual_total <= hi:
+                key = (
+                    -round(sum(c.relevance for c in repaired), 9),
+                    abs(actual_total - target_s),
+                    tuple(sorted(c.video_id for c in repaired)),
+                )
+                feasible_candidates.append((key, repaired))
+
+    if not feasible_candidates:
+        return None
+    feasible_candidates.sort(key=lambda x: x[0])
+    return feasible_candidates[0][1]
+
+
+def _find_closest_shortfall(
+    table: Knapsack,
+    pool: Sequence[Candidate],
+    uhi: int,
+    hi: int,
+    cap: int,
+) -> list[Candidate]:
+    candidates: list[tuple[tuple[int, float, tuple[str, ...]], list[Candidate]]] = []
+    for s in range(1, uhi + 1):
+        if table.values[s] is not None:
+            indices = reconstruct(table, s)
+            repaired, actual_total = _evaluate_dp_set(indices, pool, hi, cap)
+            if repaired and actual_total <= hi:
+                key = (
+                    -actual_total,
+                    -round(sum(c.relevance for c in repaired), 9),
+                    tuple(sorted(c.video_id for c in repaired)),
+                )
+                candidates.append((key, repaired))
+
+    greedy_cand = greedy_select(pool, hi, cap)
+    greedy_total = sum(c.duration_s for c in greedy_cand)
+    if greedy_cand and greedy_total <= hi:
+        key = (
+            -greedy_total,
+            -round(sum(c.relevance for c in greedy_cand), 9),
+            tuple(sorted(c.video_id for c in greedy_cand)),
+        )
+        candidates.append((key, greedy_cand))
+
+    if not candidates:
+        return []
+    candidates.sort(key=lambda x: x[0])
+    return candidates[0][1]
+
+
+def solve(
+    cands: Sequence[Candidate],
+    spec: SolveSpec,
+) -> SolveResult:
+    lo, hi = window_seconds(spec.target_s, spec.tolerance_pct)
+    pool, usable = prepare_candidates(cands, spec.max_item_s, spec.dp_top_n)
+    n_min = spec.max_item_s // 60
+
+    if usable == 0:
+        return SolveResult(
+            items=[],
+            total_s=0,
+            feasible=False,
+            shortfall_s=lo,
+            message=f"no video found under {n_min} min",
+        )
+
+    if usable < GREEDY_THRESHOLD:
+        selected = greedy_select(pool, hi, spec.per_channel_cap)
+    else:
+        unit = spec.dp_unit_s
+        uhi = hi // unit
+        ulo = -(-lo // unit)
+        table = knapsack(pool, unit, uhi)
+        feasible = _find_best_feasible_dp(
+            table, pool, ulo, uhi, lo, hi, spec.target_s, spec.per_channel_cap
+        )
+        if feasible is not None:
+            selected = feasible
+        else:
+            selected = _find_closest_shortfall(table, pool, uhi, hi, spec.per_channel_cap)
+
+    items = sorted(selected, key=lambda c: (-c.relevance, c.video_id))
+    total = sum(item.duration_s for item in items)
+    is_feasible = (len(items) > 0) and (lo <= total <= hi)
+    shortfall = 0 if is_feasible else max(0, lo - total)
+
+    if is_feasible:
+        message = f"target met: total {format_hm(total)}"
+    elif len(items) == 0:
+        message = f"no video found under {n_min} min"
+    else:
+        message = f"only {format_hm(total)} found under {n_min} min"
+
+    return SolveResult(
+        items=items,
+        total_s=total,
+        feasible=is_feasible,
+        shortfall_s=shortfall,
+        message=message,
+    )
