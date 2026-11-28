@@ -138,3 +138,7 @@ forbidden_modules = [
   "ytmcp.providers",
 ]
 allow_indirect_imports = true
+
+[tool.mutmut]
+paths_to_mutate = ["src/ytmcp/domain/", "src/ytmcp/services/quota_guard.py"]
+tests_dir = ["tests/unit/", "tests/security/", "tests/negative/"]
