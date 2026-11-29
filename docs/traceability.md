@@ -5,7 +5,7 @@ Seeded from SRS Appendix E and maintained alongside implementation. Columns are 
 | Requirement | Design element | Build item | Issue | PR | Test | Skill | Brain note |
 |---|---|---|---|---|---|---|---|
 | FR-1 | SimilarityService, TfIdfVectoriser, WeightedRanker | B10, B14, B23, B26 | | | unit scoring; system FR-1; negative invalid ID and missing tags | video-to-playlist (step 2) | [[tf-idf-cosine]], [[youtube-api-quota]] |
-| FR-2 | SimilarityService, ChannelProfileBuilder | B27 | | | unit; system FR-2; negative handle not found | - | [[channel-similarity]] * |
+| FR-2 | SimilarityService, ChannelProfileBuilder, WeightedRanker | B23, B27 | | | unit; system FR-2; negative handle not found | - | [[channel-similarity]] * |
 | FR-3 | RecommendationService, TasteProfile | B28 | | | unit; integration provider; system FR-3 | - | [[taste-profile-design]] * |
 | FR-4 | EngagementService | B29 | | | unit stats; system FR-4 | - | [[engagement-metrics]] * |
 | FR-5 | PlaylistService, ConstraintSolver, ConfirmationGate, propose_playlist and confirm_playlist tools, FixtureTransport fallbacks | B11, B12, B13, B22, B24, B25 | | | unit constraints and durations; system FR-5; negative channel required and partial resume | video-to-playlist (steps 3 to 5) | [[iso8601-durations]], [[playlist-constraints]] |
