@@ -11,6 +11,7 @@ import httpx
 from ytmcp.config import Settings
 from ytmcp.errors import AuthRequired, UpstreamError
 from ytmcp.infra.oauth import READONLY, WRITE
+from ytmcp.providers.api_provider import ApiBackedProvider
 from ytmcp.providers.transport import (
     READ_METHODS,
     WRITE_METHODS,
@@ -321,8 +322,39 @@ class LiveTransport:
         return self._execute(method, path, "POST", params, body=body)
 
 
+class LiveYouTubeProvider(ApiBackedProvider):
+    """Concrete YouTube provider executing live API calls via LiveTransport."""
+
+    def __init__(self, transport: LiveTransport) -> None:
+        super().__init__(transport)
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        http_client: httpx.Client,
+        settings: Settings,
+        credentials: Callable[[tuple[str, ...]], Any] | None = None,
+        api_key: str | None = None,
+        quota_recorder: Callable[[str, int], None] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        rng: Any = None,
+    ) -> "LiveYouTubeProvider":
+        transport = LiveTransport(
+            http_client=http_client,
+            settings=settings,
+            credentials=credentials,
+            api_key=api_key,
+            quota_recorder=quota_recorder,
+            sleep=sleep,
+            rng=rng,
+        )
+        return cls(transport)
+
+
 __all__ = [
     "BASE_URL",
     "LiveTransport",
+    "LiveYouTubeProvider",
     "PATHS",
 ]
