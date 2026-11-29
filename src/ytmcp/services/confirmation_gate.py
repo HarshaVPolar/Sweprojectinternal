@@ -180,7 +180,8 @@ def load_or_create_secret(path: Path) -> bytes:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     secret_bytes = secrets.token_bytes(32)
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    # O_BINARY (Windows only): without it, 0x0A bytes are written as 0x0D 0x0A.
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     mode = 0o600 if os.name == "posix" else 0o666
     try:
         fd = os.open(path, flags, mode)
