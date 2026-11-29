@@ -1,5 +1,6 @@
 """Composition root and MCP server setup."""
 
+import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +22,8 @@ from ytmcp.infra.quota_ledger import QuotaLedger
 from ytmcp.models import QuotaStatus
 from ytmcp.providers.base import YouTubeProvider
 from ytmcp.providers.fixture import FixtureYouTubeProvider
+from ytmcp.providers.live import LiveTransport, LiveYouTubeProvider
+from ytmcp.providers.recording import RecordingProvider
 from ytmcp.services.confirmation_gate import ConfirmationGate, load_or_create_secret
 from ytmcp.services.playlist_service import PlaylistService
 from ytmcp.services.quota_guard import QuotaGuard
@@ -38,6 +41,8 @@ from ytmcp.tools import (
 DEFAULT_FIXTURE_DIR = (
     Path(__file__).resolve().parent.parent.parent / "tests" / "fixtures" / "youtube"
 )
+DEFAULT_RAW_DIR = DEFAULT_FIXTURE_DIR.parent / "_raw"
+LEDGER_REQUEST_ID = "server"
 
 
 def stub_quota_status(settings: Settings, clock: Clock) -> QuotaStatus:
@@ -58,13 +63,30 @@ def stub_quota_status(settings: Settings, clock: Clock) -> QuotaStatus:
     )
 
 
-def create_provider(settings: Settings, fixture_dir: Path | None = None) -> YouTubeProvider:
-    """Create a YouTubeProvider instance based on settings."""
+def create_provider(
+    settings: Settings,
+    fixture_dir: Path | None = None,
+    *,
+    api_key: str | None = None,
+    quota_recorder: Callable[[str, int], None] | None = None,
+    raw_dir: Path | None = None,
+) -> YouTubeProvider:
+    """Create the YouTubeProvider selected by settings.provider.
+
+    live and recording use the official API with api_key (or OAuth, once wired); without
+    either, every read is refused with AUTH_REQUIRED before any request. recording also
+    writes raw responses to raw_dir (git-ignored tests/fixtures/_raw by default).
+    """
     if settings.provider == "fixture":
         f_dir = fixture_dir if fixture_dir is not None else DEFAULT_FIXTURE_DIR
         return FixtureYouTubeProvider(f_dir)
     if settings.provider in ("live", "recording"):
-        raise NotImplementedError(f"Provider '{settings.provider}' implemented in B21")
+        transport = LiveTransport.from_settings(
+            settings, api_key=api_key, quota_recorder=quota_recorder
+        )
+        if settings.provider == "live":
+            return LiveYouTubeProvider(transport)
+        return RecordingProvider(transport, raw_dir if raw_dir is not None else DEFAULT_RAW_DIR)
     raise ValueError(f"Unknown provider '{settings.provider}'")
 
 
@@ -111,7 +133,15 @@ def build_runtime(
         ledger=ledger,
         guard=QuotaGuard(settings.quota, ledger, clk),
         audit=AuditLog(conn, clk),
-        provider=provider if provider is not None else create_provider(settings),
+        provider=provider
+        if provider is not None
+        else create_provider(
+            settings,
+            api_key=os.environ.get("YT_API_KEY") or None,
+            quota_recorder=lambda endpoint, units: ledger.record(
+                LEDGER_REQUEST_ID, endpoint, units
+            ),
+        ),
     )
 
 

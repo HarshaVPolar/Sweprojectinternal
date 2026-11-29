@@ -230,6 +230,25 @@ class LiveTransport:
         self._sleep = sleep
         self._rng = rng if rng is not None else random.Random()
 
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Settings,
+        *,
+        api_key: str | None = None,
+        credentials: Callable[[tuple[str, ...]], Any] | None = None,
+        quota_recorder: Callable[[str, int], None] | None = None,
+        http_client: httpx.Client | None = None,
+    ) -> "LiveTransport":
+        """Build a transport with its own httpx client (per-request timeouts come from settings)."""
+        return cls(
+            http_client=http_client if http_client is not None else httpx.Client(),
+            settings=settings,
+            credentials=credentials,
+            api_key=api_key,
+            quota_recorder=quota_recorder,
+        )
+
     def _resolve_auth(
         self,
         method: str,
