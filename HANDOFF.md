@@ -1,6 +1,6 @@
 # Team Handoff: Remaining Build Items and Integration Seams
 
-Repository: `HarshaVPolar/Sweprojectinternal`. Baseline: `main` at `f97c0ae` (B01 to B21 and B22 part 1 done, CI green, 1,011 tests, 95% coverage).
+Repository: `HarshaVPolar/Sweprojectinternal`. Baseline: `main` at `e04c037` (B01 to B22 done, 1,047 tests passing, 95% coverage).
 
 This file tells each member what they own, what they consume from the others, and how to merge without breaking each other. The specification of record stays the SRS, the Master Project Plan v3 section 5 and `docs/design/build-contract.md`; each item's brief is `docs/ai/briefs/Bxx.md`. If this file and a brief disagree, the brief wins.
 
@@ -14,7 +14,7 @@ Each member works on their own machine and pushes from their own account. Review
 | B | Similarity | B23, B26, B27, B32 | FR-1, FR-2, SK-9 to SK-12 |
 | C | Personal data, status and release | B28, B29, B30, B33 | FR-3, FR-4, QTA-6, UI-5, SEC-11, SK-8, TQ-7 |
 
-Status: B22 part 2 tests are on `feat/B22-approval-server` (awaiting review, then implementation).
+Status: B22 (gate and loopback approval page) is complete on `main`; `LoopbackApprovalServer` is ready for B25 to wire into `server.py`. Test report: `reports/B22-part2-test-report.md`.
 
 ## 2. Order and dependencies
 
