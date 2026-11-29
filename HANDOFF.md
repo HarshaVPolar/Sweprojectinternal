@@ -19,7 +19,7 @@ Status:
 | Member | Done on `main` | Remaining |
 |---|---|---|
 | A | B22 part 2, B24, B25, B31 (all items) | none; available for reviews |
-| B | B23, B26, B27 (done on Member A's account) | B32 |
+| B | B23, B26, B27, B32 (all done on Member A's account) | none |
 | C | none | B28, B29, B30, B33 |
 
 Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`, `B31`). Section 3.5 lists what they give you.
@@ -28,8 +28,8 @@ Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`
 
 ```
 Done:                 B22p2, B24, B25, B31 (A)
-Done:                 B23 (ranker), B26 (similar videos, summary), B27 (similar channels)
-Start now:            B32 (B)           B28, B29, B30 (C)
+Done:                 B23, B26, B27, B32 (Member B's items)
+Start now:            B28, B29, B30 (C)
 Last:                 B33 (C, needs B31, which is done, and B26 for the happy path)
 ```
 
@@ -100,6 +100,7 @@ Rules for these files:
 - **MCP system tests:** start the server with `YTMCP_DATA_DIR` set to a temporary folder (`build_server` now opens a database there) and `BROWSER=true` (so the oob mode never opens a real browser). `ClientSession(..., elicitation_callback=...)` makes the client advertise elicitation; see `tests/system/test_fr5_confirm.py`.
 - **Ranker** (`domain/ranker.py`, B23): `rank_videos` and `rank_channels` as in section 3.1, plus the pure helpers `video_components`, `channel_components`, `combine` and `upload_rate`. Pass the weights from `settings.similarity.video.model_dump()` or `settings.similarity.channel.model_dump()`, and the field weights from `similarity.field_weight_*`. Tag similarity is undefined when either video has no tags; B26 adds its notice for a seed without tags.
 - **SimilarityService** (`services/similarity_service.py`, B26): `similar_videos(video, limit, filters)` returns `SimilarVideos(results, notices)` and `summarise(video)` returns `VideoSummary(video, chapters)`; `VideoFilters` holds the local filters. Videos are cached under `video:<id>` (shared with PlaylistService), searches under `search:video:<n>:<query>`. `similar_channels(channel, limit, exclude_subscribed)` (B27) returns `SimilarChannels(seed_id, results, notices, estimated_units)`. The fixture index now prefers full items over bare `part=id` items.
+- **local-check** (B32): `python scripts/local_check.py --live` needs `YT_API_KEY` and calls `summarise_video`; it cannot reach YouTube until `server.create_provider` builds the live provider (open follow-up).
 - **Skill:** `skills/video-to-playlist/SKILL.md` is final. B33 writes its evaluations; the quota stop in step 2 is 760 units.
 
 ## 4. Per-item checklist
