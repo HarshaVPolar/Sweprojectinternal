@@ -1,4 +1,4 @@
-"""Similarity service: similar videos and video summaries (B26). Similar channels follow in B27."""
+"""Similarity service: similar videos and video summaries (B26) and similar channels (B27)."""
 
 import math
 import re
@@ -8,13 +8,22 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from ytmcp.config import Settings
-from ytmcp.domain.input_validator import normalise_video_id
-from ytmcp.domain.ranker import rank_videos
+from ytmcp.domain.input_validator import normalise_channel_ref, normalise_video_id
+from ytmcp.domain.ranker import rank_channels, rank_videos
 from ytmcp.domain.tfidf import build_corpus, vectorise
 from ytmcp.errors import InvalidParameter, NotFoundOrPrivate
 from ytmcp.infra.cache import Cache
 from ytmcp.infra.clock import Clock
-from ytmcp.models import PlanItem, ScoredVideo, TextDoc, Video
+from ytmcp.models import (
+    Channel,
+    ChannelProfile,
+    ChannelRef,
+    PlanItem,
+    ScoredChannel,
+    ScoredVideo,
+    TextDoc,
+    Video,
+)
 from ytmcp.providers.base import YouTubeProvider
 from ytmcp.services.quota_guard import QuotaGuard
 
@@ -22,6 +31,10 @@ PAGE_SIZE = 50
 QUERY_TERMS = 6
 MIN_CHAPTERS = 3
 NO_TAGS_NOTICE = "Seed has no tags: tags ignored, weights renormalised."
+CUSTOM_NOTICE = "Channel resolved through a search; use the @handle for a cheaper lookup."
+MAX_CANDIDATE_CHANNELS = 15
+MAX_EXAMPLES = 3
+SUBSCRIPTION_CAP = 200
 _CHAPTER_RE = re.compile(r"^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(\S.*?)\s*$")
 
 
@@ -45,6 +58,22 @@ class SimilarVideos:
 class VideoSummary:
     video: Video
     chapters: list[tuple[int, str]]
+
+
+@dataclass(frozen=True)
+class ChannelMatch:
+    profile: ChannelProfile
+    scored: ScoredChannel
+    shared_topics: list[str]
+    examples: list[Video]
+
+
+@dataclass(frozen=True)
+class SimilarChannels:
+    seed_id: str
+    results: list[ChannelMatch]
+    notices: list[str]
+    estimated_units: int
 
 
 def _timestamp_s(text: str) -> int:
@@ -220,9 +249,136 @@ class SimilarityService:
         seed = self._seed(vid)
         return VideoSummary(video=seed, chapters=parse_chapters(seed.description))
 
+    # -- similar channels (B27) ------------------------------------------------------
+
+    def _channel_plan(self, ref: ChannelRef, exclude_subscribed: bool) -> list[PlanItem]:
+        """Whole cold plan, checked once before any call (at most 350 units)."""
+        n = MAX_CANDIDATE_CHANNELS
+        plan = [
+            PlanItem(endpoint="channels_list", count=1),  # seed channel
+            PlanItem(endpoint="playlist_items_list", count=1),  # seed uploads
+            PlanItem(endpoint="videos_list", count=1),  # seed upload metadata
+            PlanItem(endpoint="search_list", count=2),  # channel search and video search
+            PlanItem(endpoint="videos_list", count=1),  # channels of the found videos
+            PlanItem(endpoint="channels_list", count=_batches(2 * PAGE_SIZE)),  # candidates
+            PlanItem(endpoint="playlist_items_list", count=n),  # candidate uploads
+            PlanItem(endpoint="videos_list", count=n),  # candidate upload metadata
+        ]
+        if ref.kind in ("handle", "username"):
+            plan.append(PlanItem(endpoint="channels_list", count=1))
+        elif ref.kind == "custom":
+            plan.append(PlanItem(endpoint="search_list", count=1))
+        if exclude_subscribed:
+            plan.append(PlanItem(endpoint="subscriptions_list", count=_batches(SUBSCRIPTION_CAP)))
+        return plan
+
+    def _profile(self, channel: Channel) -> tuple[ChannelProfile, list[Video]]:
+        """Profile from up to channel_recent_uploads uploads; a missing uploads list is empty."""
+        try:
+            upload_ids = self._provider.recent_uploads(
+                channel, n=self._settings.similarity.channel_recent_uploads
+            )
+        except NotFoundOrPrivate:
+            upload_ids = []
+        fetched = self._fetch(upload_ids) if upload_ids else {}
+        uploads = [fetched[i] for i in upload_ids if i in fetched]
+        profile = ChannelProfile(
+            channel=channel,
+            recent_titles=[v.title for v in uploads],
+            recent_tags=[t for v in uploads for t in v.tags],
+            recent_published_at=[v.published_at for v in uploads],
+        )
+        return profile, uploads
+
+    def _profile_query(self, p: ChannelProfile) -> str:
+        ch = p.channel
+        doc = TextDoc(
+            id=ch.id,
+            title=ch.title,
+            tags=[*ch.keywords, *p.recent_tags],
+            description=" ".join([ch.description, *p.recent_titles]).strip(),
+        )
+        fw = self._field_weights()
+        corpus = build_corpus(
+            [doc], title_weight=fw[0], tags_weight=fw[1], description_weight=fw[2]
+        )
+        vector = vectorise(doc, corpus)
+        return " ".join(sorted(vector, key=lambda t: (-vector[t], t))[:QUERY_TERMS])
+
+    def _resolve(self, ref: ChannelRef) -> str:
+        seed_id = ref.value if ref.kind == "id" else self._provider.resolve_channel(ref)
+        if seed_id is None:
+            raise NotFoundOrPrivate()
+        return seed_id
+
+    def _candidate_ids(self, q: str, seed_id: str, exclude_subscribed: bool) -> list[str]:
+        ids = list(self._provider.search(q, type="channel", max_results=PAGE_SIZE))
+        video_ids = self._provider.search(q, type="video", max_results=PAGE_SIZE)
+        videos = self._fetch(video_ids)
+        ids += [videos[v].channel_id for v in video_ids if v in videos]
+        excluded = {seed_id}
+        if exclude_subscribed:
+            subs = self._provider.list_subscriptions(cap=SUBSCRIPTION_CAP)
+            excluded |= {s.channel_id for s in subs}
+        return [c for c in dict.fromkeys(ids) if c not in excluded]
+
+    def similar_channels(
+        self, channel: str, limit: int, exclude_subscribed: bool = False
+    ) -> SimilarChannels:
+        """Rank channels similar to the seed channel (FR-2)."""
+        ref = normalise_channel_ref(channel)
+        sim = self._settings.similarity
+        if not 1 <= limit <= sim.channel_max_limit:
+            raise InvalidParameter(f"limit must be between 1 and {sim.channel_max_limit}.")
+        plan = self._channel_plan(ref, exclude_subscribed)
+        self._guard.check(plan, str(uuid.uuid4()))
+
+        seed_id = self._resolve(ref)
+        seeds = self._provider.get_channels([seed_id])
+        if not seeds:
+            raise NotFoundOrPrivate()
+        seed, _ = self._profile(seeds[0])
+
+        cand_ids = self._candidate_ids(self._profile_query(seed), seed_id, exclude_subscribed)
+        # Look the candidates up first, then keep the first 15 that exist.
+        found = self._provider.get_channels(cand_ids) if cand_ids else []
+        channels = found[:MAX_CANDIDATE_CHANNELS]
+        profiles: dict[str, tuple[ChannelProfile, list[Video]]] = {
+            c.id: self._profile(c) for c in channels
+        }
+        ranked = rank_channels(
+            seed,
+            [p for p, _ in profiles.values()],
+            sim.channel.model_dump(),
+            limit,
+            field_weights=self._field_weights(),
+        )
+        seed_topics = set(seed.channel.topic_ids)
+        results = []
+        for scored in ranked:
+            profile, uploads = profiles[scored.channel_id]
+            results.append(
+                ChannelMatch(
+                    profile=profile,
+                    scored=scored,
+                    shared_topics=sorted(seed_topics & set(profile.channel.topic_ids)),
+                    examples=uploads[:MAX_EXAMPLES],
+                )
+            )
+        notices = [CUSTOM_NOTICE] if ref.kind == "custom" else []
+        return SimilarChannels(
+            seed_id=seed_id,
+            results=results,
+            notices=notices,
+            estimated_units=self._guard.estimate(plan),
+        )
+
 
 __all__ = [
+    "CUSTOM_NOTICE",
+    "ChannelMatch",
     "NO_TAGS_NOTICE",
+    "SimilarChannels",
     "SimilarVideos",
     "SimilarityService",
     "VideoFilters",
