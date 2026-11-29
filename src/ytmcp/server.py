@@ -28,6 +28,7 @@ from ytmcp.services.similarity_service import SimilarityService
 from ytmcp.tools import (
     ToolDeps,
     confirm_playlist,
+    find_similar_channels,
     find_similar_videos,
     get_quota_status,
     propose_playlist,
@@ -73,6 +74,7 @@ TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
     confirm_playlist.register,
     find_similar_videos.register,
     summarise_video.register,
+    find_similar_channels.register,
 )
 
 

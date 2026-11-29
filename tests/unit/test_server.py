@@ -92,11 +92,12 @@ def test_build_server_registers_tools(tmp_path: Path) -> None:
     s2 = build_server(settings, clock2)
 
     assert s1 is not s2
-    assert len(TOOL_REGISTRARS) == 5
+    assert len(TOOL_REGISTRARS) == 6
 
     tools = asyncio.run(s1.list_tools())
     assert sorted(t.name for t in tools) == [
         "confirm_playlist",
+        "find_similar_channels",
         "find_similar_videos",
         "get_quota_status",
         "propose_playlist",
