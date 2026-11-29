@@ -155,14 +155,14 @@ def _has_status_401(exc: Exception) -> bool:
     if getattr(exc, "status_code", None) == 401 or getattr(exc, "status", None) == 401:
         return True
     resp = getattr(exc, "response", None)
-    if resp is not None and getattr(resp, "status_code", getattr(resp, "status", None)) == 401:
+    if resp is not None and (
+        getattr(resp, "status_code", None) == 401 or getattr(resp, "status", None) == 401
+    ):
         return True
     if len(exc.args) > 1:
         data = exc.args[1]
         if isinstance(data, dict):
-            code = data.get("status_code") or data.get("status") or data.get("code")
-            return code == 401
-        return data == 401
+            return data.get("status_code") == 401 or data.get("status") == 401
     return False
 
 

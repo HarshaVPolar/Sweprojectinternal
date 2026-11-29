@@ -409,8 +409,11 @@ def test_refresher_failures(monkeypatch: pytest.MonkeyPatch) -> None:
     assert SECRET_RT not in str(exc_info.value)
     assert "invalid_grant" not in str(exc_info.value)
 
-    # 2. RefreshError with HTTP 401 evidence -> RefreshFailed
-    exc_401 = GoogleRefreshError("failed: 401 Unauthorized", {"status_code": 401})
+    # 2. Synthetic RefreshError with explicit HTTP 401 status on a custom wrapper -> RefreshFailed
+    # Note: This tests a custom wrapper explicitly exposing status_code (or response.status_code),
+    # not the standard Google Auth RefreshError construction path.
+    exc_401 = GoogleRefreshError("failed: 401 Unauthorized")
+    exc_401.status_code = 401
     monkeypatch.setattr(
         "ytmcp.infra.oauth._make_credentials",
         lambda **kwargs: FailingCreds(exc_401),
@@ -424,6 +427,21 @@ def test_refresher_failures(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "ytmcp.infra.oauth._make_credentials",
         lambda **kwargs: FailingCreds(exc_other),
+    )
+    with pytest.raises(UpstreamError) as exc_info:
+        refresh(SECRET_RT, [READONLY])
+    assert SECRET_RT not in str(exc_info.value)
+    assert "unauthorized_client" not in str(exc_info.value)
+
+    # 3b. Regression: RefreshError with application-level {"code": 401}
+    # must NOT be treated as HTTP status
+    exc_app_code = GoogleRefreshError(
+        "failed: unauthorized_client",
+        {"code": 401, "error": "unauthorized_client"},
+    )
+    monkeypatch.setattr(
+        "ytmcp.infra.oauth._make_credentials",
+        lambda **kwargs: FailingCreds(exc_app_code),
     )
     with pytest.raises(UpstreamError) as exc_info:
         refresh(SECRET_RT, [READONLY])
@@ -476,6 +494,69 @@ def test_refresher_failures(monkeypatch: pytest.MonkeyPatch) -> None:
         )
         with pytest.raises(UpstreamError):
             refresh(SECRET_RT, [READONLY])
+
+
+def test_refresher_realistic_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test refresher using real Google Auth Credentials with mocked HTTP transport."""
+    import json
+
+    class FakeResponse:
+        def __init__(
+            self,
+            status: int,
+            data: bytes,
+            headers: dict[str, str] | None = None,
+        ) -> None:
+            self.status = status
+            self.data = data
+            self.headers = headers or {"Content-Type": "application/json"}
+
+    # Realistic case A: HTTP 400 with invalid_grant -> RefreshFailed
+    desc_a = "synthetic rejected refresh token"
+    body_a = json.dumps({"error": "invalid_grant", "error_description": desc_a}).encode("utf-8")
+
+    def transport_invalid_grant(
+        method: str,
+        url: str,
+        headers: dict[str, str] | None = None,
+        body: bytes | None = None,
+        **kwargs: object,
+    ) -> FakeResponse:
+        return FakeResponse(400, body_a)
+
+    monkeypatch.setattr("ytmcp.infra.oauth._make_request", lambda: transport_invalid_grant)
+    refresher = build_default_refresher("fake-cid", "fake-csecret")
+
+    with pytest.raises(RefreshFailed) as exc_a:
+        refresher(SECRET_RT, [READONLY])
+    msg_a = str(exc_a.value)
+    assert SECRET_RT not in msg_a
+    assert desc_a not in msg_a
+    assert "invalid_grant" not in msg_a
+
+    # Realistic case B: HTTP 401 with invalid_client -> UpstreamError (NOT RefreshFailed)
+    # The HTTP 401 status is discarded by Google Auth; the structured error body
+    # {"error": "invalid_client"} is preserved, so it must not be misclassified as RefreshFailed.
+    desc_b = "synthetic client authentication failure"
+    body_b = json.dumps({"error": "invalid_client", "error_description": desc_b}).encode("utf-8")
+
+    def transport_invalid_client(
+        method: str,
+        url: str,
+        headers: dict[str, str] | None = None,
+        body: bytes | None = None,
+        **kwargs: object,
+    ) -> FakeResponse:
+        return FakeResponse(401, body_b)
+
+    monkeypatch.setattr("ytmcp.infra.oauth._make_request", lambda: transport_invalid_client)
+
+    with pytest.raises(UpstreamError) as exc_b:
+        refresher(SECRET_RT, [READONLY])
+    msg_b = str(exc_b.value)
+    assert SECRET_RT not in msg_b
+    assert desc_b not in msg_b
+    assert "invalid_client" not in msg_b
 
 
 def test_no_stdout_in_module(capsys: pytest.CaptureFixture[str]) -> None:
