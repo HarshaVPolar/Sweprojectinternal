@@ -24,7 +24,15 @@ from ytmcp.providers.fixture import FixtureYouTubeProvider
 from ytmcp.services.confirmation_gate import ConfirmationGate, load_or_create_secret
 from ytmcp.services.playlist_service import PlaylistService
 from ytmcp.services.quota_guard import QuotaGuard
-from ytmcp.tools import ToolDeps, confirm_playlist, get_quota_status, propose_playlist
+from ytmcp.services.similarity_service import SimilarityService
+from ytmcp.tools import (
+    ToolDeps,
+    confirm_playlist,
+    find_similar_videos,
+    get_quota_status,
+    propose_playlist,
+    summarise_video,
+)
 
 DEFAULT_FIXTURE_DIR = (
     Path(__file__).resolve().parent.parent.parent / "tests" / "fixtures" / "youtube"
@@ -63,6 +71,8 @@ TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
     get_quota_status.register,
     propose_playlist.register,
     confirm_playlist.register,
+    find_similar_videos.register,
+    summarise_video.register,
 )
 
 
@@ -129,6 +139,7 @@ def build_server(settings: Settings, clock: Clock | None = None) -> FastMCP:
     deps = ToolDeps(
         quota_status=lambda: stub_quota_status(settings, rt.clock),
         playlist_service=playlists,
+        similarity_service=SimilarityService(rt.provider, rt.guard, rt.cache, rt.clock, settings),
     )
     for registrar in TOOL_REGISTRARS:
         registrar(server, deps)

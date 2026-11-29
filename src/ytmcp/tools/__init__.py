@@ -10,6 +10,7 @@ from ytmcp.models import QuotaStatus, ToolResult
 
 if TYPE_CHECKING:
     from ytmcp.services.playlist_service import PlaylistService
+    from ytmcp.services.similarity_service import SimilarityService
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,7 @@ class ToolDeps:
 
     quota_status: Callable[[], QuotaStatus]
     playlist_service: "PlaylistService | None" = None
+    similarity_service: "SimilarityService | None" = None
 
 
 def render_result(result: ToolResult) -> list[TextContent]:

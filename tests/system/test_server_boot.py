@@ -48,8 +48,10 @@ def test_lists_the_tool(tmp_path: Path) -> None:
                 tools = tool_list.tools
                 assert sorted(t.name for t in tools) == [
                     "confirm_playlist",
+                    "find_similar_videos",
                     "get_quota_status",
                     "propose_playlist",
+                    "summarise_video",
                 ]
                 tool = next(t for t in tools if t.name == "get_quota_status")
                 assert tool.name == "get_quota_status"
