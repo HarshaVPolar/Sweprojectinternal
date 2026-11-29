@@ -1,6 +1,6 @@
 # Team Handoff: Remaining Build Items and Integration Seams
 
-Repository: `HarshaVPolar/Sweprojectinternal`. Baseline: `main` at `e04c037` (B01 to B22 done, 1,047 tests passing, 95% coverage).
+Repository: `HarshaVPolar/Sweprojectinternal`. Baseline: `main` at `04f8ed1` (B01 to B22, B24, B25 and B31 done; 1,111 tests passing, 94% coverage).
 
 This file tells each member what they own, what they consume from the others, and how to merge without breaking each other. The specification of record stays the SRS, the Master Project Plan v3 section 5 and `docs/design/build-contract.md`; each item's brief is `docs/ai/briefs/Bxx.md`. If this file and a brief disagree, the brief wins.
 
@@ -14,19 +14,27 @@ Each member works on their own machine and pushes from their own account. Review
 | B | Similarity | B23, B26, B27, B32 | FR-1, FR-2, SK-9 to SK-12 |
 | C | Personal data, status and release | B28, B29, B30, B33 | FR-3, FR-4, QTA-6, UI-5, SEC-11, SK-8, TQ-7 |
 
-Status: B22 (gate and loopback approval page) is complete on `main`; `LoopbackApprovalServer` is ready for B25 to wire into `server.py`. Test report: `reports/B22-part2-test-report.md`.
+Status:
+
+| Member | Done on `main` | Remaining |
+|---|---|---|
+| A | B22 part 2, B24, B25, B31 (all items) | none; available for reviews |
+| B | none | B23, B26, B27, B32 |
+| C | none | B28, B29, B30, B33 |
+
+Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`, `B31`). Section 3.5 lists what they give you.
 
 ## 2. Order and dependencies
 
 ```
-Wave 1 (start now):   B22p2 (A)    B23 (B)        B29 (C)
-Wave 2:               B24 (A)      B26, B32 (B)   B30 (C, needs B22)
-Wave 3:               B25 (A)      B27 (B)        B28 (C, needs B23)
-Wave 4:               B31 (A, needs B24, B25, B26)
-Wave 5:               B33 (C, needs B31)
+Done:                 B22p2, B24, B25, B31 (A)
+Start now:            B23, B32 (B)      B29, B30 (C)
+Next:                 B26 (B, needs B23)
+Then:                 B27 (B, needs B26)   B28 (C, needs B23)
+Last:                 B33 (C, needs B31, which is done, and B26 for the happy path)
 ```
 
-Cross-member blockers: B28 waits for B23 (B). B30 waits for B22 (A). B31 waits for B26 (B). B33 waits for B31 (A). Merge those upstream items first.
+Cross-member blockers: B28 waits for B23 (B). B33's happy-path evaluation needs B26 (B), because the skill's first two steps call `summarise_video` and `find_similar_videos`. B30's dependency on B22 is already met. Merge B23 and B26 early.
 
 ## 3. Integration seams (who provides, who consumes)
 
@@ -59,14 +67,15 @@ These files are edited by almost every item from B24 to B30:
 
 | File | What each item adds |
 |---|---|
-| `src/ytmcp/server.py` | B24 creates the frozen dataclass `Runtime` and `build_runtime(settings, clock=None, provider=None)` (db + migrations, clock, cache, ledger, guard, audit, provider). Everyone else adds their service to `Runtime` and their registrar. B25 wires the gate and `settings.approval.mode`. B30 wraps every tool with `RateLimiter.acquire("default")`. |
-| `src/ytmcp/tools/__init__.py` | Each tool adds one field to `ToolDeps` (today it only has `quota_status`). B30 adds the shared quota report helper. |
-| `src/ytmcp/providers/fixture.py` | Fixture fallbacks of `docs/design/provider.md` section 8. Whoever lands first of B24 and B26 implements them, with tests in `tests/integration/test_fixture_provider.py`; the other rebases. |
-| `pyproject.toml` | import-linter contracts or coverage entries for new modules. |
+| `src/ytmcp/server.py` | Done (B24, B25): `Runtime` and `build_runtime(settings, clock=None, provider=None)` give `settings, clock, conn, cache, ledger, guard, audit, provider`; `build_server` builds the `ConfirmationGate` and `PlaylistService` from it. You add: build your service in `build_server` from `rt.*` the same way, pass it into `ToolDeps`, and append your registrar to `TOOL_REGISTRARS`. B30 wraps every tool with `RateLimiter.acquire("default")`. |
+| `src/ytmcp/tools/__init__.py` | `ToolDeps` has `quota_status` and `playlist_service`. Add one optional field per service (default `None`, type imported under `TYPE_CHECKING` like `playlist_service`). B30 adds the shared quota report helper. |
+| `src/ytmcp/providers/fixture.py` | Done (B24): the provider.md section 8 fallbacks exist, including channel search for B27. Do not reimplement them. |
+| `pyproject.toml` | The sanitiser exception for tools and resources is already in the "tools and resources use services only" contract (with `unmatched_ignore_imports_alerting = "none"`). Add nothing for it. |
+| `tests/unit/test_server.py`, `tests/system/test_server_boot.py` | Both list the registered tool names. Add your tool name to both lists when you register a tool. |
 
 Rules for these files:
 1. Add, do not reorder. Append your `ToolDeps` field and your registrar at the end, keep the existing ones untouched.
-2. Until B24 merges `Runtime`, do not invent your own; build your service in tests with fakes, and wire it in a follow-up commit after rebasing.
+2. Use `Runtime`; do not build a second database connection, cache or guard.
 3. Until B30 merges the quota report helper, fill `ToolResult.quota` from `QuotaGuard` the same way the existing `get_quota_status` tool does; B30 then replaces it in one place.
 4. Merge PRs that touch these files one at a time. Before opening yours: `git fetch && git rebase origin/main`, rerun `make lint test`.
 
@@ -76,6 +85,21 @@ Rules for these files:
 - Tools return `ToolResult` through `render_result`; errors use the catalogue in `errors.py`.
 - Tools import only services, models, errors and `ytmcp.tools`.
 - Video URLs are `https://www.youtube.com/watch?v=<id>`; playlist URLs `https://www.youtube.com/playlist?list=<id>`.
+
+### 3.5 What Member A delivered (use these)
+
+- **Fixture fallbacks** (`providers/fixture.py`): any `videos_list` or `channels_list` by `id`, and any `search_list` of type video or channel, is answered from the recorded fixtures when no exact file matches. `FixtureTransport.synthetic_calls` lists those answers for assertions. An unknown id is simply absent, but an empty fixture folder still raises `FixtureMissing`. Exact recordings exist for "linear algebra", "linear algebra course lecture", "python programming tutorial" and the channel search "3blue1brown".
+- **`PlaylistService`** (`services/playlist_service.py`): `propose(req)`, `constraint_report(proposal)` and `async confirm(proposal_id, ctx)`. Helpers `mmss(seconds)` and `format_hm` are exported for tools, which may not import `ytmcp.domain` directly.
+- **Tool template:** `tools/propose_playlist.py` shows the pattern every tool should follow: validate input into a model (`INVALID_PARAMETER` on error), call the service, map `YtmcpError` to the envelope with `err.code`, `err.message` and `err.next_step`, and wrap each YouTube string with `wrap_untrusted(sanitise_text(...))`.
+- **SDK context:** a tool that needs the MCP context must annotate the parameter with the SDK's `Context` type (see `tools/confirm_playlist.py`); with `Any` the SDK does not inject it.
+- **Approval:** `ConfirmationGate` and `LoopbackApprovalServer` are wired in `server.py`. Resources that show a proposal (B30) must never expose `approval_state` or `approval_hash`.
+- **Test helpers:**
+  - `make_proposal_row` (in `tests/conftest.py`) inserts a stored proposal.
+  - `tests/confirm_helpers.py` builds a database, clock, gate and service.
+  - `tests/loopback_helpers.py` drives the approval page over HTTP.
+  - B33's evaluation runner can reuse all three.
+- **MCP system tests:** start the server with `YTMCP_DATA_DIR` set to a temporary folder (`build_server` now opens a database there) and `BROWSER=true` (so the oob mode never opens a real browser). `ClientSession(..., elicitation_callback=...)` makes the client advertise elicitation; see `tests/system/test_fr5_confirm.py`.
+- **Skill:** `skills/video-to-playlist/SKILL.md` is final. B33 writes its evaluations; the quota stop in step 2 is 760 units.
 
 ## 4. Per-item checklist
 
