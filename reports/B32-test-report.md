@@ -33,7 +33,7 @@ Real default run: build, server start and read-only call all PASS. The four step
 
 ## 4. Gaps
 
-- **`--live` cannot reach YouTube yet.** `server.create_provider` still raises "Provider 'live' implemented in B21" for the live provider, so a real `--live` run fails at "server start" even with a key. Fixing this means building `LiveYouTubeProvider` in `server.py`, which is outside B32's file list; it is left as a follow-up.
+- **Resolved after B32 (commits `391df06`, `925e392`):** `--live` could not reach YouTube because `server.create_provider` raised NotImplementedError for the live provider. It now builds `LiveYouTubeProvider`, and `RecordingProvider` for `recording`, with `YT_API_KEY` from the environment and live quota recorded in the ledger. Without a key or OAuth the server starts and answers AUTH_REQUIRED without any request. A real `--live` run with a key was not done here.
 - "units used" shows the tool's `quota.spent`. That is 0 until B30, so a real run would print "1 (planned)".
 - `mypy scripts/local_check.py` reports one error on line 73 (`TimeoutExpired.stdout` typing). It was there before B32 and is not part of CI, which checks only `src/ytmcp/domain`.
 - B32 was assigned to Member B; HANDOFF.md now marks Member B's share done. Mutation testing was not run.
