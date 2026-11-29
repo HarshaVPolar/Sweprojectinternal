@@ -253,3 +253,174 @@ def test_is_a_provider(tmp_fixture_dir: Path) -> None:
     provider = FixtureYouTubeProvider(tmp_fixture_dir)
     assert isinstance(provider, ApiBackedProvider)
     assert isinstance(provider, YouTubeProvider)
+
+
+# --- Synthetic fallbacks (docs/design/provider.md section 8, B24) -----------------
+
+
+def _video(vid: str, title: str, tags: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "id": vid,
+        "snippet": {
+            "publishedAt": "2024-05-01T10:00:00Z",
+            "channelId": "UC" + "a" * 22,
+            "title": title,
+            "tags": tags or [],
+            "liveBroadcastContent": "none",
+        },
+        "contentDetails": {"duration": "PT10M"},
+        "status": {"privacyStatus": "public", "embeddable": True},
+    }
+
+
+def _channel(cid: str, title: str, description: str = "", keywords: str = "") -> dict[str, Any]:
+    return {
+        "id": cid,
+        "snippet": {"title": title, "description": description},
+        "brandingSettings": {"channel": {"keywords": keywords}},
+    }
+
+
+CH_A = "UC" + "A" * 22
+CH_B = "UC" + "B" * 22
+
+
+@pytest.fixture
+def indexed_dir(tmp_fixture_dir: Path, write_fixture: Any) -> Path:
+    write_fixture(
+        "videos_list",
+        {"part": "snippet", "id": "batch1"},
+        {
+            "items": [
+                _video("vid00000001", "Linear algebra lecture", ["matrices"]),
+                _video("vid00000002", "Cooking pasta"),
+                _video("vid00000003", "Matrices explained", ["linear", "algebra"]),
+                _video("vid00000004", "Algebra basics"),
+            ]
+        },
+    )
+    write_fixture(
+        "videos_list",
+        {"part": "snippet", "id": "broken"},
+        {"items": [_video("vid0000000X", "Linear algebra from an error file")]},
+        status=500,
+    )
+    write_fixture(
+        "channels_list",
+        {"part": "snippet", "id": "batch1"},
+        {
+            "items": [
+                _channel(CH_A, "Maths hub", keywords="linear algebra"),
+                _channel(CH_B, "Food hub", description="pasta recipes"),
+            ]
+        },
+    )
+    return tmp_fixture_dir
+
+
+@pytest.mark.integration
+def test_fallback_videos_by_id_preserves_order_and_omits_unknown(indexed_dir: Path) -> None:
+    t = FixtureTransport(indexed_dir)
+    res = t.call("videos_list", {"part": VIDEO_PARTS, "id": "vid00000003,unknown0001,vid00000001"})
+    assert [it["id"] for it in res["items"]] == ["vid00000003", "vid00000001"]
+    assert len(t.synthetic_calls) == 1
+    assert t.synthetic_calls[0][0] == "videos_list"
+
+
+@pytest.mark.integration
+def test_fallback_indexes_only_successful_files(indexed_dir: Path) -> None:
+    t = FixtureTransport(indexed_dir)
+    res = t.call("videos_list", {"part": VIDEO_PARTS, "id": "vid0000000X"})
+    assert res["items"] == []
+
+
+@pytest.mark.integration
+def test_fallback_channels_by_id(indexed_dir: Path) -> None:
+    t = FixtureTransport(indexed_dir)
+    res = t.call("channels_list", {"part": CHANNEL_PARTS, "id": f"{CH_B},{CH_A}"})
+    assert [it["id"] for it in res["items"]] == [CH_B, CH_A]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        ("channels_list", {"part": CHANNEL_PARTS, "mine": "true"}),
+        ("channels_list", {"part": "id", "forHandle": "@maths"}),
+        ("channels_list", {"part": "id", "forUsername": "maths"}),
+        ("videos_list", {"part": VIDEO_PARTS, "myRating": "like", "id": "vid00000001"}),
+    ],
+)
+def test_no_fallback_for_user_or_handle_requests(
+    indexed_dir: Path, method: str, params: dict[str, Any]
+) -> None:
+    t = FixtureTransport(indexed_dir)
+    with pytest.raises(FixtureMissing):
+        t.call(method, params)
+    assert t.synthetic_calls == []
+
+
+@pytest.mark.integration
+def test_exact_file_wins_and_is_not_recorded(indexed_dir: Path, write_fixture: Any) -> None:
+    params = {"part": VIDEO_PARTS, "id": "vid00000001"}
+    write_fixture("videos_list", params, {"items": [_video("vid00000001", "Exact copy")]})
+    t = FixtureTransport(indexed_dir)
+    res = t.call("videos_list", params)
+    assert res["items"][0]["snippet"]["title"] == "Exact copy"
+    assert t.synthetic_calls == []
+
+
+@pytest.mark.integration
+def test_index_is_built_once(indexed_dir: Path, write_fixture: Any) -> None:
+    t = FixtureTransport(indexed_dir)
+    t.call("videos_list", {"part": VIDEO_PARTS, "id": "vid00000001"})
+    write_fixture(
+        "videos_list", {"part": "snippet", "id": "late"}, {"items": [_video("vid00000009", "x")]}
+    )
+    res = t.call("videos_list", {"part": VIDEO_PARTS, "id": "vid00000009"})
+    assert res["items"] == []
+
+
+@pytest.mark.integration
+def test_fallback_search_videos_scores_title_and_tags(indexed_dir: Path) -> None:
+    t = FixtureTransport(indexed_dir)
+    params = {"part": "snippet", "q": "linear algebra", "type": "video", "maxResults": 50}
+    res = t.call("search_list", params)
+    ids = [it["id"]["videoId"] for it in res["items"]]
+    # 001 and 003 match both tokens; tie broken by id; 004 matches one token.
+    assert ids == ["vid00000001", "vid00000003", "vid00000004"]
+    assert all(it["id"]["kind"] == "youtube#video" for it in res["items"])
+    assert "nextPageToken" not in res
+    assert t.synthetic_calls == [("search_list", params)]
+
+
+@pytest.mark.integration
+def test_fallback_search_respects_max_results(indexed_dir: Path) -> None:
+    t = FixtureTransport(indexed_dir)
+    res = t.call(
+        "search_list", {"part": "snippet", "q": "linear algebra", "type": "video", "maxResults": 2}
+    )
+    assert [it["id"]["videoId"] for it in res["items"]] == ["vid00000001", "vid00000003"]
+
+
+@pytest.mark.integration
+def test_fallback_search_channels(indexed_dir: Path) -> None:
+    t = FixtureTransport(indexed_dir)
+    res = t.call(
+        "search_list", {"part": "snippet", "q": "pasta", "type": "channel", "maxResults": 5}
+    )
+    assert res["items"] == [{"id": {"kind": "youtube#channel", "channelId": CH_B}}]
+
+
+@pytest.mark.integration
+def test_fallback_can_be_disabled(indexed_dir: Path) -> None:
+    t = FixtureTransport(indexed_dir, synthetic_fallback=False)
+    with pytest.raises(FixtureMissing):
+        t.call("videos_list", {"part": VIDEO_PARTS, "id": "vid00000001"})
+
+
+@pytest.mark.integration
+def test_provider_get_videos_uses_fallback(indexed_dir: Path) -> None:
+    provider = FixtureYouTubeProvider(indexed_dir)
+    videos = provider.get_videos(["vid00000004", "vid00000001"])
+    assert [v.id for v in videos] == ["vid00000004", "vid00000001"]
