@@ -99,11 +99,14 @@ def test_format_line() -> None:
 
 
 @pytest.mark.unit
-def test_main_live_rejected(capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_live_without_key_rejected(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("YT_API_KEY", raising=False)
     code = lc.main(["--live"])
     assert code == 2
     out = capsys.readouterr().out
-    assert "B21" in out
+    assert "YT_API_KEY" in out
 
 
 @pytest.mark.unit
