@@ -14,6 +14,8 @@ import google.oauth2.credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 
 from ytmcp.errors import AuthRequired, ReauthRequired, UpstreamError
+from ytmcp.infra.clock import Clock
+from ytmcp.infra.token_store import TokenStore
 
 READONLY: str = "https://www.googleapis.com/auth/youtube.readonly"
 WRITE: str = "https://www.googleapis.com/auth/youtube"
@@ -311,6 +313,247 @@ def build_default_refresher(client_id: str, client_secret: str) -> Refresher:
     return refresh
 
 
+class OAuthManager:
+    """OAuth 2.0 manager with incremental scopes, in-memory caching and expiry handling."""
+
+    def __init__(
+        self,
+        store: TokenStore,
+        clock: Clock,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        authoriser: Authoriser | None = None,
+        refresher: Refresher | None = None,
+        warn_days: int = 6,
+        refresh_margin_s: int = 60,
+    ) -> None:
+        if warn_days < 1:
+            raise ValueError("warn_days must be at least 1")
+        if refresh_margin_s < 0:
+            raise ValueError("refresh_margin_s must be non-negative")
+
+        self._store = store
+        self._clock = clock
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self._authoriser = authoriser
+        self._refresher = refresher
+        self._warn_days = warn_days
+        self._refresh_margin_s = refresh_margin_s
+
+        self._resolved_credentials: tuple[str, str] | None = None
+        self._cached_credentials: Credentials | None = None
+
+    def _resolve_client_credentials(self) -> tuple[str, str]:
+        if self._resolved_credentials is not None:
+            return self._resolved_credentials
+
+        cid = self._client_id
+        csec = self._client_secret
+
+        cid_valid = isinstance(cid, str) and bool(cid.strip())
+        csec_valid = isinstance(csec, str) and bool(csec.strip())
+
+        if cid_valid and csec_valid:
+            self._resolved_credentials = (cid, csec)
+            return self._resolved_credentials
+
+        env_id = os.environ.get("YT_CLIENT_ID")
+        env_secret = os.environ.get("YT_CLIENT_SECRET")
+
+        final_id = cid if cid_valid else env_id
+        final_sec = csec if csec_valid else env_secret
+
+        if (
+            not isinstance(final_id, str)
+            or not final_id.strip()
+            or not isinstance(final_sec, str)
+            or not final_sec.strip()
+        ):
+            raise AuthRequired(
+                "Missing OAuth credentials. Set YT_CLIENT_ID and YT_CLIENT_SECRET for Desktop app."
+            )
+
+        self._resolved_credentials = (final_id, final_sec)
+        return self._resolved_credentials
+
+    def _get_authoriser(self) -> Authoriser:
+        if self._authoriser is None:
+            cid, csec = self._resolve_client_credentials()
+            self._authoriser = build_default_authoriser(cid, csec)
+        return self._authoriser
+
+    def _get_refresher(self) -> Refresher:
+        if self._refresher is None:
+            cid, csec = self._resolve_client_credentials()
+            self._refresher = build_default_refresher(cid, csec)
+        return self._refresher
+
+    def _is_cache_reusable(
+        self,
+        requested: collections.abc.Collection[str],
+    ) -> bool:
+        cached = self._cached_credentials
+        if cached is None:
+            return False
+        if not satisfies(cached.scopes, requested):
+            return False
+        remaining = (cached.expires_at - self._clock.now()).total_seconds()
+        return remaining > self._refresh_margin_s
+
+    def _refresh_and_cache(
+        self,
+        refresh_token: str,
+        stored_scopes: tuple[str, ...],
+    ) -> Credentials:
+        refresher = self._get_refresher()
+        try:
+            result = refresher(refresh_token, stored_scopes)
+        except RefreshFailed:
+            self._cached_credentials = None
+            self._store.delete()
+            raise ReauthRequired("The authorisation has expired or was revoked.") from None
+        except UpstreamError:
+            raise
+
+        if (
+            (not isinstance(result, RefreshResult) and type(result).__name__ != "RefreshResult")
+            or not isinstance(result.access_token, str)
+            or not result.access_token
+        ):
+            raise UpstreamError("Malformed refresh result returned by refresher.")
+
+        try:
+            expiry_utc = to_utc(result.expires_at)
+        except (ValueError, TypeError) as exc:
+            raise UpstreamError("Refresher returned invalid expiry timestamp.") from exc
+
+        new_creds = Credentials(
+            access_token=result.access_token,
+            expires_at=expiry_utc,
+            scopes=stored_scopes,
+        )
+        self._cached_credentials = new_creds
+        return new_creds
+
+    def _validate_auth_result(
+        self,
+        result: Any,
+        expected_scopes: tuple[str, ...],
+    ) -> tuple[str, str, datetime, tuple[str, ...], str]:
+        if not isinstance(result, AuthResult) and type(result).__name__ != "AuthResult":
+            raise ReauthRequired("Authoriser returned invalid result type.")
+        if not isinstance(result.refresh_token, str) or not result.refresh_token:
+            raise ReauthRequired("Authoriser returned empty refresh token.")
+        if not isinstance(result.access_token, str) or not result.access_token:
+            raise ReauthRequired("Authoriser returned empty access token.")
+        if not isinstance(result.account, str) or not result.account:
+            raise ReauthRequired("Authoriser returned empty account.")
+
+        try:
+            expiry_utc = to_utc(result.expires_at)
+        except (ValueError, TypeError) as exc:
+            raise ReauthRequired("Authoriser returned invalid expiry timestamp.") from exc
+
+        try:
+            res_scopes = normalise_scopes(
+                result.scopes if result.scopes is not None else expected_scopes
+            )
+        except (ValueError, TypeError) as exc:
+            raise ReauthRequired("Authoriser returned invalid scopes.") from exc
+
+        return (
+            result.refresh_token,
+            result.access_token,
+            expiry_utc,
+            res_scopes,
+            result.account,
+        )
+
+    def credentials(
+        self,
+        scopes: collections.abc.Collection[str],
+        *,
+        interactive: bool = True,
+    ) -> Credentials:
+        requested = normalise_scopes(scopes)
+        stored = self._store.load()
+
+        if stored is None:
+            if not interactive:
+                raise AuthRequired("Authorisation is required.")
+            return self.consent(requested, original_requested=requested)
+
+        if not satisfies(stored.scopes, requested):
+            if not interactive:
+                raise AuthRequired("Authorisation is required for requested scopes.")
+            union_scopes = normalise_scopes(list(stored.scopes) + list(requested))
+            return self.consent(union_scopes, original_requested=requested)
+
+        if self._is_cache_reusable(requested):
+            assert self._cached_credentials is not None
+            return self._cached_credentials
+
+        return self._refresh_and_cache(stored.refresh_token, stored.scopes)
+
+    def consent(
+        self,
+        scopes: collections.abc.Collection[str],
+        *,
+        original_requested: collections.abc.Collection[str] | None = None,
+    ) -> Credentials:
+        norm_scopes = normalise_scopes(scopes)
+        req_check = (
+            norm_scopes if original_requested is None else normalise_scopes(original_requested)
+        )
+
+        authoriser = self._get_authoriser()
+        result = authoriser(norm_scopes)
+
+        rt, at, exp, res_scopes, account = self._validate_auth_result(result, norm_scopes)
+
+        self._store.save(account, rt, res_scopes)
+
+        new_creds = Credentials(
+            access_token=at,
+            expires_at=exp,
+            scopes=res_scopes,
+        )
+        self._cached_credentials = new_creds
+
+        if not satisfies(res_scopes, req_check):
+            raise AuthRequired("The requested permission was not granted.")
+
+        return new_creds
+
+    def auth_status(self) -> AuthStatus:
+        meta = self._store.metadata()
+        if meta is None:
+            return AuthStatus(has_token=False, scopes=(), expires_at=None)
+        return AuthStatus(
+            has_token=True,
+            scopes=meta.scopes,
+            expires_at=meta.expires_at,
+        )
+
+    def expiry_warning(self) -> str | None:
+        meta = self._store.metadata()
+        if meta is None:
+            return None
+        now = self._clock.now()
+        issued_at = meta.issued_at
+        if issued_at.tzinfo is None:
+            issued_at = issued_at.replace(tzinfo=UTC)
+        days = (now - issued_at).days
+        if days >= self._warn_days:
+            return (
+                f"The stored authorisation is {days} days old. "
+                "Refresh tokens expire after 7 days while the OAuth consent screen "
+                "is in Testing mode; re-authorise soon."
+            )
+        return None
+
+
 __all__ = [
     "ALLOWED_SCOPES",
     "AUTH_URI",
@@ -324,6 +567,7 @@ __all__ = [
     "Credentials",
     "GoogleRefreshError",
     "GoogleTransportError",
+    "OAuthManager",
     "RefreshFailed",
     "RefreshResult",
     "Refresher",
