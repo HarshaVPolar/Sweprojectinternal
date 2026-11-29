@@ -325,6 +325,17 @@ def test_secret_file(tmp_path: Path) -> None:
         load_or_create_secret(bad33)
 
 
+def test_secret_file_with_newline_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: bytes 0x0A must not be translated (Windows text mode) when writing."""
+    raw = b"\n\r\x1a" * 10 + b"\n\n"
+    assert len(raw) == 32
+    monkeypatch.setattr("ytmcp.services.confirmation_gate.secrets.token_bytes", lambda n: raw)
+    key_path = tmp_path / "nl.key"
+    assert load_or_create_secret(key_path) == raw
+    assert key_path.read_bytes() == raw
+    assert load_or_create_secret(key_path) == raw
+
+
 def test_constructor(
     gate_env: tuple[
         Callable[..., ConfirmationGate],
