@@ -142,3 +142,20 @@ allow_indirect_imports = true
 [tool.mutmut]
 source_paths = ["src/ytmcp/domain/", "src/ytmcp/services/quota_guard.py"]
 pytest_add_cli_args_test_selection = ["tests/unit/", "tests/security/", "tests/negative/"]
+also_copy = [
+    "config/",
+    "docs/",
+    "migrations/",
+    "scripts/",
+    "src/ytmcp/__init__.py",
+    "src/ytmcp/__main__.py",
+    "src/ytmcp/config.py",
+    "src/ytmcp/errors.py",
+    "src/ytmcp/infra/",
+    "src/ytmcp/logging_setup.py",
+    "src/ytmcp/models.py",
+    "src/ytmcp/providers/",
+    "src/ytmcp/server.py",
+    "src/ytmcp/services/__init__.py",
+    "src/ytmcp/tools/",
+]
