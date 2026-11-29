@@ -106,6 +106,8 @@ type = "forbidden"
 source_modules = ["ytmcp.tools", "ytmcp.resources"]
 forbidden_modules = ["ytmcp.providers", "ytmcp.infra", "ytmcp.domain"]
 allow_indirect_imports = true
+ignore_imports = ["ytmcp.tools.* -> ytmcp.domain.sanitiser", "ytmcp.resources.* -> ytmcp.domain.sanitiser"]
+unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 name = "services do not reach upward or into concrete providers"

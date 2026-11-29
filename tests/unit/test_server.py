@@ -83,8 +83,8 @@ def test_default_fixture_dir() -> None:
 
 
 @pytest.mark.unit
-def test_build_server_registers_one_tool() -> None:
-    settings = load_settings(env={})
+def test_build_server_registers_tools(tmp_path: Path) -> None:
+    settings = load_settings(env={"YTMCP_DATA_DIR": str(tmp_path)})
     clock1 = FakeClock(datetime(2026, 1, 15, 12, 0, tzinfo=UTC))
     clock2 = FakeClock(datetime(2026, 1, 15, 12, 0, tzinfo=UTC))
 
@@ -92,12 +92,12 @@ def test_build_server_registers_one_tool() -> None:
     s2 = build_server(settings, clock2)
 
     assert s1 is not s2
-    assert len(TOOL_REGISTRARS) == 1
+    assert len(TOOL_REGISTRARS) == 2
 
     tools = asyncio.run(s1.list_tools())
-    assert len(tools) == 1
+    assert sorted(t.name for t in tools) == ["get_quota_status", "propose_playlist"]
 
-    tool = tools[0]
+    tool = next(t for t in tools if t.name == "get_quota_status")
     assert tool.name == "get_quota_status"
     assert tool.description is not None
     assert tool.description.strip() != ""

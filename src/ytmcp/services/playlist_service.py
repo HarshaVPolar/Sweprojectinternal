@@ -227,4 +227,4 @@ class PlaylistService:
         ]
 
 
-__all__ = ["PlaylistService", "mmss"]
+__all__ = ["PlaylistService", "format_hm", "mmss"]

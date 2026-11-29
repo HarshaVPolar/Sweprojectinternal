@@ -1,6 +1,8 @@
 """Composition root and MCP server setup."""
 
+import sqlite3
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -10,11 +12,17 @@ except ImportError:
     from mcp.server.mcpserver import MCPServer as FastMCP  # type: ignore[no-redef]
 
 from ytmcp.config import Settings
+from ytmcp.infra.audit_log import AuditLog
+from ytmcp.infra.cache import Cache
 from ytmcp.infra.clock import Clock, SystemClock
+from ytmcp.infra.db import connect, migrate
+from ytmcp.infra.quota_ledger import QuotaLedger
 from ytmcp.models import QuotaStatus
 from ytmcp.providers.base import YouTubeProvider
 from ytmcp.providers.fixture import FixtureYouTubeProvider
-from ytmcp.tools import ToolDeps, get_quota_status
+from ytmcp.services.playlist_service import PlaylistService
+from ytmcp.services.quota_guard import QuotaGuard
+from ytmcp.tools import ToolDeps, get_quota_status, propose_playlist
 
 DEFAULT_FIXTURE_DIR = (
     Path(__file__).resolve().parent.parent.parent / "tests" / "fixtures" / "youtube"
@@ -49,14 +57,58 @@ def create_provider(settings: Settings, fixture_dir: Path | None = None) -> YouT
     raise ValueError(f"Unknown provider '{settings.provider}'")
 
 
-TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (get_quota_status.register,)
+TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
+    get_quota_status.register,
+    propose_playlist.register,
+)
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """Shared infrastructure built once per server process."""
+
+    settings: Settings
+    clock: Clock
+    conn: sqlite3.Connection
+    cache: Cache
+    ledger: QuotaLedger
+    guard: QuotaGuard
+    audit: AuditLog
+    provider: YouTubeProvider
+
+
+def build_runtime(
+    settings: Settings,
+    clock: Clock | None = None,
+    provider: YouTubeProvider | None = None,
+) -> Runtime:
+    """Open the database under settings.data_dir, migrate it and build the shared services."""
+    clk = clock if clock is not None else SystemClock(reset_tz=settings.quota.reset_tz)
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    conn = connect(settings.data_dir / "ytmcp.db")
+    migrate(conn)
+    ledger = QuotaLedger(conn, clk)
+    return Runtime(
+        settings=settings,
+        clock=clk,
+        conn=conn,
+        cache=Cache(conn, clk, settings.cache),
+        ledger=ledger,
+        guard=QuotaGuard(settings.quota, ledger, clk),
+        audit=AuditLog(conn, clk),
+        provider=provider if provider is not None else create_provider(settings),
+    )
 
 
 def build_server(settings: Settings, clock: Clock | None = None) -> FastMCP:
     """Build and configure the FastMCP server instance."""
     server = FastMCP("ytmcp")
-    clk = clock if clock is not None else SystemClock(reset_tz=settings.quota.reset_tz)
-    deps = ToolDeps(quota_status=lambda: stub_quota_status(settings, clk))
+    rt = build_runtime(settings, clock=clock)
+    playlists = PlaylistService(rt.provider, rt.guard, rt.conn, rt.clock, settings, cache=rt.cache)
+    deps = ToolDeps(
+        quota_status=lambda: stub_quota_status(settings, rt.clock),
+        playlist_service=playlists,
+    )
     for registrar in TOOL_REGISTRARS:
         registrar(server, deps)
     return server

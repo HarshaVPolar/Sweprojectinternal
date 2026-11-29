@@ -2,10 +2,14 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from mcp.types import TextContent
 
 from ytmcp.models import QuotaStatus, ToolResult
+
+if TYPE_CHECKING:
+    from ytmcp.services.playlist_service import PlaylistService
 
 
 @dataclass(frozen=True)
@@ -13,6 +17,7 @@ class ToolDeps:
     """Dependencies injected into tool handlers."""
 
     quota_status: Callable[[], QuotaStatus]
+    playlist_service: "PlaylistService | None" = None
 
 
 def render_result(result: ToolResult) -> list[TextContent]:

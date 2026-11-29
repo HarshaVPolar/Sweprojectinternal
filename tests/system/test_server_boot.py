@@ -46,8 +46,8 @@ def test_lists_the_tool(tmp_path: Path) -> None:
                 await session.initialize()
                 tool_list = await session.list_tools()
                 tools = tool_list.tools
-                assert len(tools) == 1
-                tool = tools[0]
+                assert sorted(t.name for t in tools) == ["get_quota_status", "propose_playlist"]
+                tool = next(t for t in tools if t.name == "get_quota_status")
                 assert tool.name == "get_quota_status"
                 ann = tool.annotations
                 assert ann is not None
