@@ -92,10 +92,14 @@ def test_build_server_registers_tools(tmp_path: Path) -> None:
     s2 = build_server(settings, clock2)
 
     assert s1 is not s2
-    assert len(TOOL_REGISTRARS) == 2
+    assert len(TOOL_REGISTRARS) == 3
 
     tools = asyncio.run(s1.list_tools())
-    assert sorted(t.name for t in tools) == ["get_quota_status", "propose_playlist"]
+    assert sorted(t.name for t in tools) == [
+        "confirm_playlist",
+        "get_quota_status",
+        "propose_playlist",
+    ]
 
     tool = next(t for t in tools if t.name == "get_quota_status")
     assert tool.name == "get_quota_status"

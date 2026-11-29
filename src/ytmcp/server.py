@@ -12,6 +12,7 @@ except ImportError:
     from mcp.server.mcpserver import MCPServer as FastMCP  # type: ignore[no-redef]
 
 from ytmcp.config import Settings
+from ytmcp.infra.approval_server import LoopbackApprovalServer
 from ytmcp.infra.audit_log import AuditLog
 from ytmcp.infra.cache import Cache
 from ytmcp.infra.clock import Clock, SystemClock
@@ -20,9 +21,10 @@ from ytmcp.infra.quota_ledger import QuotaLedger
 from ytmcp.models import QuotaStatus
 from ytmcp.providers.base import YouTubeProvider
 from ytmcp.providers.fixture import FixtureYouTubeProvider
+from ytmcp.services.confirmation_gate import ConfirmationGate, load_or_create_secret
 from ytmcp.services.playlist_service import PlaylistService
 from ytmcp.services.quota_guard import QuotaGuard
-from ytmcp.tools import ToolDeps, get_quota_status, propose_playlist
+from ytmcp.tools import ToolDeps, confirm_playlist, get_quota_status, propose_playlist
 
 DEFAULT_FIXTURE_DIR = (
     Path(__file__).resolve().parent.parent.parent / "tests" / "fixtures" / "youtube"
@@ -60,6 +62,7 @@ def create_provider(settings: Settings, fixture_dir: Path | None = None) -> YouT
 TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
     get_quota_status.register,
     propose_playlist.register,
+    confirm_playlist.register,
 )
 
 
@@ -104,7 +107,25 @@ def build_server(settings: Settings, clock: Clock | None = None) -> FastMCP:
     """Build and configure the FastMCP server instance."""
     server = FastMCP("ytmcp")
     rt = build_runtime(settings, clock=clock)
-    playlists = PlaylistService(rt.provider, rt.guard, rt.conn, rt.clock, settings, cache=rt.cache)
+    gate = ConfirmationGate(
+        rt.conn,
+        rt.clock,
+        load_or_create_secret(settings.data_dir / "gate.key"),
+        mode=settings.approval.mode,
+        page=LoopbackApprovalServer(),
+        audit=rt.audit,
+        ttl_minutes=settings.playlist.proposal_ttl_min,
+    )
+    playlists = PlaylistService(
+        rt.provider,
+        rt.guard,
+        rt.conn,
+        rt.clock,
+        settings,
+        cache=rt.cache,
+        gate=gate,
+        audit=rt.audit,
+    )
     deps = ToolDeps(
         quota_status=lambda: stub_quota_status(settings, rt.clock),
         playlist_service=playlists,
