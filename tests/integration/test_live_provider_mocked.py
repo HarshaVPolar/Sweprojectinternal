@@ -16,7 +16,7 @@ from ytmcp.models import Video
 from ytmcp.providers.api_provider import VIDEO_PARTS, ApiBackedProvider
 from ytmcp.providers.base import YouTubeProvider
 from ytmcp.providers.fixture import FixtureYouTubeProvider, fixture_key
-from ytmcp.providers.live import LiveYouTubeProvider
+from ytmcp.providers.live import LiveTransport, LiveYouTubeProvider
 from ytmcp.providers.recording import RecordingProvider, RecordingTransport
 from ytmcp.providers.transport import ApiHttpError, Params
 
@@ -457,3 +457,22 @@ def test_record_and_replay(
     replayed_provider = FixtureYouTubeProvider(replay_dir)
     replayed_videos = replayed_provider.get_videos(["vid00000001"])
     assert replayed_videos == videos
+
+
+def test_from_settings_builds_a_working_transport() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured.append(req)
+        return httpx.Response(200, json={"items": []})
+
+    records: list[tuple[str, int]] = []
+    transport = LiveTransport.from_settings(
+        load_settings(env={}),
+        api_key=KEY,
+        quota_recorder=lambda m, u: records.append((m, u)),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert LiveYouTubeProvider(transport).get_videos(["vid00000001"]) == []
+    assert parse_qs(captured[0].url.query.decode("utf-8")).get("key") == [KEY]
+    assert records == [("videos_list", 1)]

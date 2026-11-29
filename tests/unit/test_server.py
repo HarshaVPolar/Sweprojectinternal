@@ -9,12 +9,16 @@ import pytest
 
 from ytmcp.__main__ import main
 from ytmcp.config import ConfigError, load_settings
+from ytmcp.errors import AuthRequired
 from ytmcp.infra.clock import FakeClock
 from ytmcp.providers.base import YouTubeProvider
 from ytmcp.providers.fixture import FixtureYouTubeProvider
+from ytmcp.providers.live import LiveTransport, LiveYouTubeProvider
+from ytmcp.providers.recording import RecordingProvider
 from ytmcp.server import (
     DEFAULT_FIXTURE_DIR,
     TOOL_REGISTRARS,
+    build_runtime,
     build_server,
     create_provider,
     stub_quota_status,
@@ -63,18 +67,81 @@ def test_create_provider(tmp_path: Path) -> None:
     assert isinstance(provider, FixtureYouTubeProvider)
     assert isinstance(provider, YouTubeProvider)
 
+    # Live and recording build without network; with no key and no OAuth every read
+    # is refused with AUTH_REQUIRED before any HTTP request.
     settings_live = load_settings(env={"YTMCP_PROVIDER": "live"})
-    with pytest.raises(NotImplementedError, match="B21"):
-        create_provider(settings_live)
+    live = create_provider(settings_live)
+    assert isinstance(live, LiveYouTubeProvider)
+    with pytest.raises(AuthRequired):
+        live.get_videos(["abcdefghijk"])
 
     settings_rec = load_settings(env={"YTMCP_PROVIDER": "recording"})
-    with pytest.raises(NotImplementedError, match="B21"):
-        create_provider(settings_rec)
+    rec = create_provider(settings_rec, raw_dir=tmp_path / "raw")
+    assert isinstance(rec, RecordingProvider)
+    with pytest.raises(AuthRequired):
+        rec.get_videos(["abcdefghijk"])
+    assert not (tmp_path / "raw").exists() or not any((tmp_path / "raw").iterdir())
 
     bad_settings = load_settings(env={"YTMCP_PROVIDER": "fixture"})
     object.__setattr__(bad_settings, "provider", "unknown")
     with pytest.raises(ValueError, match="Unknown provider"):
         create_provider(bad_settings)
+
+
+@pytest.mark.unit
+def test_create_provider_passes_key_and_recorder(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+    real = LiveTransport.from_settings
+
+    def spy(settings: Any, **kwargs: Any) -> LiveTransport:
+        seen.update(kwargs)
+        return real(settings, **kwargs)
+
+    monkeypatch.setattr(LiveTransport, "from_settings", staticmethod(spy))
+
+    def recorder(endpoint: str, units: int) -> None:
+        return None
+
+    settings = load_settings(env={"YTMCP_PROVIDER": "live"})
+    create_provider(settings, api_key="dummy-key", quota_recorder=recorder)
+    assert seen["api_key"] == "dummy-key"
+    assert seen["quota_recorder"] is recorder
+
+
+@pytest.mark.unit
+def test_build_runtime_live_reads_key_and_records_quota(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+    real = LiveTransport.from_settings
+
+    def spy(settings: Any, **kwargs: Any) -> LiveTransport:
+        seen.update(kwargs)
+        return real(settings, **kwargs)
+
+    monkeypatch.setattr(LiveTransport, "from_settings", staticmethod(spy))
+    monkeypatch.setenv("YT_API_KEY", "dummy-key")
+    settings = load_settings(env={"YTMCP_PROVIDER": "live", "YTMCP_DATA_DIR": str(tmp_path)})
+    rt = build_runtime(settings, clock=FakeClock(datetime(2026, 1, 15, 12, 0, tzinfo=UTC)))
+    try:
+        assert isinstance(rt.provider, LiveYouTubeProvider)
+        assert seen["api_key"] == "dummy-key"
+        seen["quota_recorder"]("videos_list", 1)
+        assert rt.guard.status().used_today == 1
+    finally:
+        rt.conn.close()
+
+
+@pytest.mark.unit
+def test_build_runtime_live_without_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("YT_API_KEY", raising=False)
+    settings = load_settings(env={"YTMCP_PROVIDER": "live", "YTMCP_DATA_DIR": str(tmp_path)})
+    rt = build_runtime(settings)
+    try:
+        with pytest.raises(AuthRequired):
+            rt.provider.get_videos(["abcdefghijk"])
+    finally:
+        rt.conn.close()
 
 
 @pytest.mark.unit

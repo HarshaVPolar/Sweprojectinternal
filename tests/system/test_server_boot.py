@@ -133,3 +133,31 @@ def test_bad_config_exits_cleanly() -> None:
     assert res.returncode == 2
     assert "YTMCP_QUOTA__NOPE" in res.stderr
     assert res.stdout == ""
+
+
+@pytest.mark.system
+def test_live_mode_starts_and_refuses_without_credentials(tmp_path: Path) -> None:
+    """Live provider is built; with no key or OAuth a read is AUTH_REQUIRED, offline."""
+    unreachable = "http://127.0.0.1:9"
+
+    async def scenario() -> dict[str, Any]:
+        server_env = {k: v for k, v in os.environ.items() if k != "YT_API_KEY"}
+        server_env.update(
+            {
+                "YTMCP_PROVIDER": "live",
+                "YTMCP_DATA_DIR": str(tmp_path),
+                "HTTP_PROXY": unreachable,
+                "HTTPS_PROXY": unreachable,
+                "ALL_PROXY": unreachable,
+            }
+        )
+        params = StdioServerParameters(command=sys.executable, args=["-m", "ytmcp"], env=server_env)
+        async with stdio_client(params) as (read_stream, write_stream):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                result = await session.call_tool("summarise_video", {"video": "abcdefghijk"})
+                return _extract_payload(result)
+
+    payload = asyncio.run(asyncio.wait_for(scenario(), timeout=45))
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "AUTH_REQUIRED"
