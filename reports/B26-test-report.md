@@ -44,7 +44,7 @@ The search query built from the seed is "explained algebra linear matrix 10 minu
 - A max_duration filter drops videos whose duration is unknown.
 - `published_after` keeps videos published on that date.
 - Candidate IDs that the API does not return are not cached as missing, so a later call fetches them again (costs at most 1 unit per 50). This does not affect the fixture tests.
-- Untested lines: the service path where the seed is cached but its search is not, and summarise on a private video.
+- Untested lines: the plan for a cached seed whose search is not cached, and the out-of-range `limit` check (`InvalidParameter`).
 - Tool modules show about 50% coverage, because the MCP tests run the server in a subprocess.
 - `quota.spent` is 0 until B30 adds the real report.
 - B26 was assigned to Member B; HANDOFF.md now marks it done. Mutation testing was not run.
