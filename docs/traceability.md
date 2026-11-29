@@ -8,7 +8,7 @@ Seeded from SRS Appendix E and maintained alongside implementation. Columns are 
 | FR-2 | SimilarityService, ChannelProfileBuilder | B27 | | | unit; system FR-2; negative handle not found | - | [[channel-similarity]] * |
 | FR-3 | RecommendationService, TasteProfile | B28 | | | unit; integration provider; system FR-3 | - | [[taste-profile-design]] * |
 | FR-4 | EngagementService | B29 | | | unit stats; system FR-4 | - | [[engagement-metrics]] * |
-| FR-5 | PlaylistService, ConstraintSolver, ConfirmationGate | B11, B12, B13, B22, B24, B25 | | | unit constraints and durations; system FR-5; negative channel required and partial resume | video-to-playlist (steps 3 to 5) | [[iso8601-durations]], [[playlist-constraints]] |
+| FR-5 | PlaylistService, ConstraintSolver, ConfirmationGate, propose_playlist tool, FixtureTransport fallbacks | B11, B12, B13, B22, B24, B25 | | | unit constraints and durations; system FR-5; negative channel required and partial resume | video-to-playlist (steps 3 to 5) | [[iso8601-durations]], [[playlist-constraints]] |
 | QTA, TQ-6 | QuotaGuard, QuotaLedger | B16 | | | unit and system reject-before-call; negative quotaExceeded | video-to-playlist (SK-6) | [[youtube-api-quota]] |
 | SEC-1, SEC-2 | OAuthManager, TokenStore | B19, B20 | | | security scopes and storage; negative expired token | - | [[oauth-testing-mode]] |
 | SEC-4 | InputValidator, Sanitiser | B10 | | | unit; security fuzz | - | [[prompt-injection]] |
