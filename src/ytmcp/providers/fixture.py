@@ -67,8 +67,12 @@ class FixtureTransport:
                 if bucket is None or not isinstance(response, dict):
                     continue
                 for item in response.get("items") or []:
-                    if isinstance(item, dict) and isinstance(item.get("id"), str):
-                        bucket.setdefault(item["id"], item)
+                    if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                        continue
+                    known = bucket.get(item["id"])
+                    # A bare {"id": ...} item (part=id lookups) never hides a full one.
+                    if known is None or ("snippet" in item and "snippet" not in known):
+                        bucket[item["id"]] = item
             self._index = index
         return self._index
 

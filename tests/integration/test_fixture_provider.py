@@ -424,3 +424,17 @@ def test_provider_get_videos_uses_fallback(indexed_dir: Path) -> None:
     provider = FixtureYouTubeProvider(indexed_dir)
     videos = provider.get_videos(["vid00000004", "vid00000001"])
     assert [v.id for v in videos] == ["vid00000004", "vid00000001"]
+
+
+@pytest.mark.integration
+def test_fallback_prefers_full_items_over_bare_ids(
+    tmp_fixture_dir: Path, write_fixture: Any
+) -> None:
+    # File names sort the bare part=id lookup first; it must not hide the full channel.
+    write_fixture("channels_list", {"part": "id", "forHandle": "@maths"}, {"items": [{"id": CH_A}]})
+    write_fixture(
+        "channels_list", {"part": "snippet", "id": "full"}, {"items": [_channel(CH_A, "Maths hub")]}
+    )
+    t = FixtureTransport(tmp_fixture_dir)
+    res = t.call("channels_list", {"part": CHANNEL_PARTS, "id": CH_A})
+    assert res["items"][0]["snippet"]["title"] == "Maths hub"
