@@ -1,210 +1,101 @@
-# Project Handoff Document: YouTube Video Intelligence MCP Server
+# Team Handoff: Remaining Build Items and Integration Seams
 
-**Repository:** `HarshaVPolar/Sweprojectinternal`  
-**Current Branch:** `main`  
-**Current HEAD SHA:** `3ff257e8248721696d056ffd46971e9abab637a6`  
-**Status Date:** 2026-11-29  
-**Python Runtime:** 3.11+  
-**Package:** `ytmcp`  
+Repository: `HarshaVPolar/Sweprojectinternal`. Baseline: `main` at `f97c0ae` (B01 to B21 and B22 part 1 done, CI green, 1,011 tests, 95% coverage).
 
----
+This file tells each member what they own, what they consume from the others, and how to merge without breaking each other. The specification of record stays the SRS, the Master Project Plan v3 section 5 and `docs/design/build-contract.md`; each item's brief is `docs/ai/briefs/Bxx.md`. If this file and a brief disagree, the brief wins.
 
-## 1. Executive Summary & Controlling Documents
+## 1. Ownership
 
-The **YouTube Video Intelligence MCP Server** (`ytmcp`) is a Model Context Protocol (MCP) server providing intelligent discovery, similarity ranking, engagement analysis, and constraint-based playlist curation over standard I/O using the official **YouTube Data API v3** exclusively.
+Each member works on their own machine and pushes from their own account. Reviews are done by one of the other two members (AGENTS.md).
 
-### Controlling Specifications
-- **SRS v1.0 & SRS Addendum 1**: Functional requirements (FR-1 through FR-5), non-functional reliability and performance rules (NFR-REL-1/2, NFR-SEC-1/2), security constraints (SEC-5, SA-1, SA-2).
-- **Master Project Plan v3 (Section 5 Build Contract)**: Single source of truth for all schemas, model definitions, domain signatures, error hierarchies, quota costs, and configuration keys.
-- **Architectural Decision Records (ADRs)**:
-  - `ADR-001`: Python 3.11+ runtime, pydantic v2, httpx, sqlite3.
-  - `ADR-002`: Local SQLite storage with Write-Ahead Logging (WAL) and foreign keys.
-  - `ADR-003`: Pure in-memory local similarity scoring (TF-IDF, cosine, Jaccard, proximity).
-  - `ADR-004`: Human-only approval gate with dual elicitation and loopback out-of-band (OOB) modes.
-  - `ADR-005`: OAuth 2.0 PKCE with OS keyring and encrypted file fallback.
+| Member | Theme | Items | Requirements |
+|---|---|---|---|
+| A (HarshaVPolar) | Approval and playlist writes | B22 part 2, B24, B25, B31 | SEC-5, FR-5, SK-1 to SK-7 |
+| B | Similarity | B23, B26, B27, B32 | FR-1, FR-2, SK-9 to SK-12 |
+| C | Personal data, status and release | B28, B29, B30, B33 | FR-3, FR-4, QTA-6, UI-5, SEC-11, SK-8, TQ-7 |
 
----
+Status: B22 part 2 tests are on `feat/B22-approval-server` (awaiting review, then implementation).
 
-## 2. Completed Build Items & Architectural State
-
-As of commit `3ff257e`, the foundation, core domain algorithms, infrastructure, provider layer, and the human confirmation gate service are fully implemented, verified, and passing continuous integration.
-
-### Completed Modules:
-
-1. **Configuration System (`B01`)**:
-   - `config/default.toml` & `src/ytmcp/config.py`: Hierarchical configuration (`quota`, `similarity`, `taste`, `playlist`, `cache`, `limits`, `approval`) with env variable overrides (`YTMCP_<SECTION>__<KEY>`).
-2. **Models and Error Hierarchy (`B02`)**:
-   - `src/ytmcp/models.py`: Immutable Pydantic v2 models (`Video`, `Channel`, `Playlist`, `PlaylistItem`, `Proposal`, `ProposalItem`, `PlaylistRequest`, `Candidate`, `ChannelProfile`, `TextDoc`).
-   - `src/ytmcp/errors.py`: Catalog error hierarchy rooted at `YtmcpError` (e.g., `QuotaExhausted`, `RateLimited`, `ChannelRequired`, `ReauthRequired`, `AuthRequired`, `NotFoundOrPrivate`, `InvalidParameter`, `ProposalInvalid`, `UpstreamError`).
-3. **Pure Domain Utilities (`B03`, `B10`–`B14`)**:
-   - `src/ytmcp/domain/duration.py`: ISO 8601 duration parser (`PT#H#M#S` -> integer seconds).
-   - `src/ytmcp/domain/sanitiser.py`: Untrusted text sanitizer and delimiter wrapper (`[[UNTRUSTED_YOUTUBE_TEXT]]`).
-   - `src/ytmcp/domain/input_validator.py`: Grammar and regex validation for video IDs, channel IDs, handles, and URLs.
-   - `src/ytmcp/domain/tokenizer.py` & `tfidf.py`: Unicode NFKC tokenizer, stop-word filtering, weighted field TF-IDF vectorizer.
-   - `src/ytmcp/domain/cosine.py`: Vector cosine similarity, Jaccard similarity, and non-linear ratio proximity metrics.
-   - `src/ytmcp/domain/difficulty.py`: Duration and keyword heuristic difficulty scoring (0.0 to 1.0).
-   - `src/ytmcp/domain/constraint_solver.py`: 0/1 knapsack dynamic programming playlist solver with cap repair and greedy path.
-4. **Infrastructure Layer (`B15`–`B17`, `B19`, `B20`)**:
-   - `src/ytmcp/infra/clock.py`: `SystemClock` and deterministic `FakeClock` with Pacific reset-day calculations.
-   - `src/ytmcp/infra/db.py`: SQLite connection factory with WAL mode, foreign keys, 5000ms busy timeout, and transaction manager.
-   - `src/ytmcp/infra/rate_limiter.py`: In-memory token-bucket rate limiter.
-   - `src/ytmcp/infra/quota_ledger.py`: Persistent SQLite quota ledger tracking daily unit expenditures.
-   - `src/ytmcp/infra/audit_log.py`: Structured SQLite audit trail for security and approval events (`confirm`, `create`, `reject`, `resume`, `fail`).
-   - `src/ytmcp/infra/token_store.py`: Credential storage with OS keyring integration and encrypted file fallback (AES-256-GCM + PBKDF2).
-   - `src/ytmcp/infra/oauth.py`: OAuth 2.0 PKCE manager, incremental scope management (`READONLY`, `WRITE`), and Google Auth RefreshError classification.
-5. **Provider Layer (`B04`, `B21`)**:
-   - `src/ytmcp/providers/base.py`: Abstract `YouTubeProvider` interface.
-   - `src/ytmcp/providers/transport.py`: `ApiTransport` protocol, canonical JSON serialization, deterministic fixture keying, and error translation.
-   - `src/ytmcp/providers/mapping.py`: Robust JSON-to-model mappers.
-   - `src/ytmcp/providers/api_provider.py`: `ApiBackedProvider` coordinating pagination, batching, and error translation without direct I/O.
-   - `src/ytmcp/providers/fixture.py`: Synthetic fixture transport and mock state provider for offline execution and testing.
-   - `src/ytmcp/providers/live.py`: `LiveTransport` (httpx client, exponential backoff, rate limit handling, quota recording) and `LiveYouTubeProvider`.
-   - `src/ytmcp/providers/recording.py`: `RecordingTransport` and `RecordingProvider` for generating reproducible JSON test fixtures (contains zero httpx dependencies).
-6. **Confirmation Gate Service (`B22` Part 1)**:
-   - `src/ytmcp/services/confirmation_gate.py`: Human-only approval gate service coordinating playlist confirmation through client elicitation or out-of-band loopback pages. Enforces canonical proposal integrity, conditional SQL updates, single-use approval consumption, and secret protection.
-
----
-
-## 3. Architecture Rules and Layer Enforcements
-
-Layer integrity is strictly enforced by `import-linter` (via `pyproject.toml`) and AST scanning (`tests/test_layers.py`):
+## 2. Order and dependencies
 
 ```
-+-------------------------------------------------------------+
-|                     tools / resources                       |
-|  (Thin MCP handlers; wrap untrusted text; no direct I/O)    |
-+-------------------------------------------------------------+
-                              |
-                              v
-+-------------------------------------------------------------+
-|                         services                            |
-| (QuotaGuard, ConfirmationGate, PlaylistService, Similarity) |
-+-------------------------------------------------------------+
-         |                    |                    |
-         v                    v                    v
-+------------------+  +-----------------+  +------------------+
-|      domain      |  | providers.base  |  |      infra       |
-| (Pure functions, |  | (YouTubeProvider|  | (DB, Clock,      |
-|  no I/O, no time,|  |  interface only)|  |  TokenStore,     |
-|  models/errors)  |  +-----------------+  |  OAuth, AuditLog)|
-+------------------+           |           +------------------+
-                               v
-                      +-----------------+
-                      | providers.impl  |
-                      | (Live, Fixture, |
-                      |  Recording)     |
-                      +-----------------+
+Wave 1 (start now):   B22p2 (A)    B23 (B)        B29 (C)
+Wave 2:               B24 (A)      B26, B32 (B)   B30 (C, needs B22)
+Wave 3:               B25 (A)      B27 (B)        B28 (C, needs B23)
+Wave 4:               B31 (A, needs B24, B25, B26)
+Wave 5:               B33 (C, needs B31)
 ```
 
-### Critical Invariants:
-1. **Domain Purity**: `src/ytmcp/domain/` functions are pure mathematical routines. No network, disk, database, system clock, or randomness imports are permitted.
-2. **Provider Isolation**: Only `src/ytmcp/providers/live.py` executes HTTP requests to YouTube Data API v3. Only `src/ytmcp/infra/oauth.py` communicates with Google OAuth endpoints.
-3. **Approval Column Control**: `src/ytmcp/services/confirmation_gate.py` is the only module in the entire codebase permitted to update the `approval_state` and `approval_hash` columns in `playlist_proposal`.
-4. **Secret Redaction**: Raw tokens, client secrets, gate HMAC nonces, and loopback URLs must never appear in exceptions, stdout, log files, or database records.
+Cross-member blockers: B28 waits for B23 (B). B30 waits for B22 (A). B31 waits for B26 (B). B33 waits for B31 (A). Merge those upstream items first.
 
----
+## 3. Integration seams (who provides, who consumes)
 
-## 4. Current Quality Status and Gate Metrics
+Signatures below are from the briefs. Do not change them without agreeing with the consumers.
 
-All continuous integration checks and local verification gates are green:
+### 3.1 Domain (pure, mypy strict)
 
-- **Linting & Formatting**: Ruff checks and Ruff formatting clean across all 203 project files.
-- **Static Typing**: `mypy src/ytmcp/domain` passing with strict configuration (zero issues in 12 files).
-- **Import Architecture**: `lint-imports` passes all 5 structural contracts (0 broken).
-- **Full Test Suite (`pytest -m "not live"`)**:
-  - **1,011 passed**, 1 deselected (live smoke marker), 1 expected layer warning.
-  - Runtime: ~3 minutes 15 seconds.
-  - **Test Coverage**: **95.12%** across the entire `ytmcp` package (domain layer coverage 96%–100%).
-- **Live Smoke Test (`tests/live/test_live_smoke.py`)**:
-  - Double opt-in skip check (`YT_API_KEY` present and `YTMCP_RUN_LIVE_SMOKE=1`).
-  - Skips cleanly locally without making network calls.
-  - Scheduled weekly (`.github/workflows/live-smoke.yml`).
-- **GitHub Actions Status**: Run ID `46276112658` on commit `3ff257e` succeeded across all 8 matrix jobs (audit, test-os macos/windows, test linux, lint, secrets, skills, brain).
+| Provider | Contract | Consumers |
+|---|---|---|
+| B23 (B) `domain/ranker.py` | `rank_videos(seed, cands, w, limit, *, field_weights=(3, 2, 1)) -> list[ScoredVideo]`; `rank_channels(...) -> list[ScoredChannel]`. Video weight keys: text, tag, category, duration, language. Channel keys: text, topic, cadence, size. Sorted by score desc, then id asc; seed never returned; `components` value `None` means dropped and renormalised. | B26, B27 (B), B28 (C), B24 relevance (A, scoring.md section 8) |
+| B28 (C) `domain/taste_profile.py` | `build_taste_profile(sources, now, weights, half_life_days, top_n=20) -> TasteProfile`; `mmr_select(candidates, vectors, channel_of, limit, per_channel_cap, lam) -> list[ScoredVideo]` | B28 only |
+| B29 (C) `domain/stats.py` | `EngagementItem`, `top_channels`, `category_distribution`, `trend`, `duration_stats`, `compare_periods` | B29 only |
 
----
+`ScoredVideo`, `ScoredChannel`, `TasteProfile`, `QuotaReport` and `ToolResult` already exist in `src/ytmcp/models.py`. Do not add fields to them.
 
-## 5. Remaining Roadmap and Build Items
+### 3.2 Services
 
-The following modules remain placeholders in `src/ytmcp/` and define the remaining implementation schedule:
+| Owner | Class and methods | Notes |
+|---|---|---|
+| A | `ConfirmationGate` (done), `LoopbackApprovalServer` in `infra/approval_server.py` (B22p2) implementing the `ApprovalPage` protocol: `start(proposal_id, summary, value, decide) -> url`, `stop(proposal_id)`, `is_active(proposal_id)` | Only the gate writes `approval_state`. Never return the page URL or nonce from a tool. |
+| A | `PlaylistService(provider, guard, conn, clock, settings, cache=None, uuid_factory=uuid.uuid4)`: `propose(req) -> Proposal` (B24), `async confirm(proposal_id)` (B25) | Only caller of `create_playlist` and `add_playlist_item`. |
+| B | `SimilarityService(provider, guard, cache, clock, settings)`: `similar_videos`, `summarise` (B26), `similar_channels` (B27) | Searches cached 24 h; a repeat call costs 0 units. |
+| C | `RecommendationService.recommend(limit, sources, filters)` (B28), `EngagementService.analyse(period, compare_to, dimensions, top_k, granularity)` (B29) | Raise `EmptyProfile` / `AuthRequired` per brief. |
 
-```
-[B01-B21] Complete
-    |
-    v
-[B22 Part 1] ConfirmationGate Service (Complete - commit 3ff257e)
-    |
-    v
-[B22 Part 2 / U23] Loopback Approval Server (src/ytmcp/infra/approval_server.py)
-    |
-    v
-[B23] Domain Ranker (src/ytmcp/domain/ranker.py)
-    |
-    v
-[B24] PlaylistService & propose_playlist tool (src/ytmcp/services/playlist_service.py)
-    |
-    v
-[B25] confirm_playlist tool (src/ytmcp/tools/confirm_playlist.py)
-    |
-    v
-[B26] SimilarityService & find_similar_videos / summarise_video tools
-    |
-    v
-[B27] find_similar_channels tool (src/ytmcp/tools/find_similar_channels.py)
-    |
-    v
-[B28] TasteProfile, RecommendationService & recommend_videos tool
-    |
-    v
-[B29] EngagementService, stats domain & analyse_engagement tool
-    |
-    v
-[B30] MCP Resources & get_auth_status / get_quota_status tools
-    |
-    v
-[B31-B33] Server Assembly, Skill Evals & Release Packaging (v1.0.0)
-```
+Every service: build a plan, `QuotaGuard.check(plan, request_id)`, execute, record. Services import only domain, providers.base, infra, models, errors and config (import-linter enforces this).
 
-### Detailed Next Tasks:
+### 3.3 Shared wiring files (conflict hot spots)
 
-1. **Build Item B22 Part 2 (`src/ytmcp/infra/approval_server.py`)**:
-   - Implement loopback HTTP server on `127.0.0.1` binding to an ephemeral OS port (`port=0`).
-   - Implement random 128-bit path nonce, per-page CSRF tokens, strict `Host` and `Origin` header validation.
-   - Render single-decision HTML page (Approve / Decline) matching ADR-004.
-   - Connect `ApprovalPage` protocol lifecycle (`start`, `stop`, `is_active`) to `ConfirmationGate`.
-2. **Build Item B23 (`src/ytmcp/domain/ranker.py`)**:
-   - Implement candidate ranking, composite similarity scoring (text, tags, category, duration, language), and MMR diversity selection.
-3. **Build Item B24 (`src/ytmcp/services/playlist_service.py`, `src/ytmcp/tools/propose_playlist.py`)**:
-   - Implement playlist constraint evaluation, candidate fetching, DP knapsack solver integration, proposal generation, and database persistence.
-4. **Build Item B25 (`src/ytmcp/tools/confirm_playlist.py`)**:
-   - Implement proposal confirmation flow, write-scope verification, human approval gate invocation, and progressive playlist insertion with failure recovery.
-5. **Build Items B26–B30**:
-   - Implement similarity, recommendation, and engagement services along with their respective MCP tools and resources.
+These files are edited by almost every item from B24 to B30:
 
----
+| File | What each item adds |
+|---|---|
+| `src/ytmcp/server.py` | B24 creates the frozen dataclass `Runtime` and `build_runtime(settings, clock=None, provider=None)` (db + migrations, clock, cache, ledger, guard, audit, provider). Everyone else adds their service to `Runtime` and their registrar. B25 wires the gate and `settings.approval.mode`. B30 wraps every tool with `RateLimiter.acquire("default")`. |
+| `src/ytmcp/tools/__init__.py` | Each tool adds one field to `ToolDeps` (today it only has `quota_status`). B30 adds the shared quota report helper. |
+| `src/ytmcp/providers/fixture.py` | Fixture fallbacks of `docs/design/provider.md` section 8. Whoever lands first of B24 and B26 implements them, with tests in `tests/integration/test_fixture_provider.py`; the other rebases. |
+| `pyproject.toml` | import-linter contracts or coverage entries for new modules. |
 
-## 6. Development & Verification Guide
+Rules for these files:
+1. Add, do not reorder. Append your `ToolDeps` field and your registrar at the end, keep the existing ones untouched.
+2. Until B24 merges `Runtime`, do not invent your own; build your service in tests with fakes, and wire it in a follow-up commit after rebasing.
+3. Until B30 merges the quota report helper, fill `ToolResult.quota` from `QuotaGuard` the same way the existing `get_quota_status` tool does; B30 then replaces it in one place.
+4. Merge PRs that touch these files one at a time. Before opening yours: `git fetch && git rebase origin/main`, rerun `make lint test`.
 
-### Quick Start:
+### 3.4 Tool boundary rules (all members)
+
+- All YouTube text goes through `domain/sanitiser.py` and is wrapped in the `[[UNTRUSTED_YOUTUBE_TEXT]]` delimiters before it leaves a tool.
+- Tools return `ToolResult` through `render_result`; errors use the catalogue in `errors.py`.
+- Tools import only services, models, errors and `ytmcp.tools`.
+- Video URLs are `https://www.youtube.com/watch?v=<id>`; playlist URLs `https://www.youtube.com/playlist?list=<id>`.
+
+## 4. Per-item checklist
+
+1. Branch `feat/Bxx-name` from fresh `main`. One build item per branch, about 300 changed lines; split larger items into several PRs (tests PR, service PR, tool and wiring PR).
+2. Write the acceptance tests from the brief first, push, and stop for review by another member.
+3. Implement, then `make lint test` (ruff, mypy on domain, import-linter, pytest).
+4. Conventional Commit messages that reference the item and requirement IDs, for example `feat(services): add similarity service (B26, FR-1.1)`.
+5. Add the traceability row in `docs/traceability.md` and the Explain-back in the PR description.
+
+## 5. Setup and gotchas
+
 ```bash
-# Setup virtual environment and development dependencies
 python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-
-# Run full local validation suite
+pre-commit install
 make lint test
-
-# Or run individual verification steps:
-.venv/bin/python -m ruff check .
-.venv/bin/python -m ruff format --check .
-.venv/bin/python -m mypy src/ytmcp/domain
-.venv/bin/lint-imports
-.venv/bin/python -m pytest -m "not live" --cov=ytmcp --cov-report=term-missing --cov-fail-under=80 -q
 ```
 
-### Key Environment Variables:
-- `YT_API_KEY`: YouTube Data API v3 key (used only in live smoke tests or production execution).
-- `YTMCP_RUN_LIVE_SMOKE`: Set to `"1"` to opt into running the live smoke test against the live YouTube API.
-- `YTMCP_TOKEN_PASSPHRASE`: Optional passphrase for headless / non-keyring token storage encryption.
-- `YTMCP_QUOTA__DAILY_BUDGET`: Config override for daily quota limits.
-- `YTMCP_APPROVAL__MODE`: Mode override (`auto`, `elicitation`, or `oob`).
+- The pre-commit hooks call `python`, so activate the virtualenv before `git commit` or the hooks fail with "Executable `python` not found".
+- Tests share helpers through `tests/conftest.py` and plain modules in `tests/` (for example `tests/loopback_helpers.py`); `tests/` has no `__init__.py`, so import them by module name.
+- Run `pytest -m "not live"`; the live smoke test needs `YT_API_KEY` and `YTMCP_RUN_LIVE_SMOKE=1` and never runs in PR CI.
+- Never commit `.env`, `client_secret*.json`, `token*.json` or real user data. Fixtures are synthetic.
