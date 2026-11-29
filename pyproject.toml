@@ -140,6 +140,5 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [tool.mutmut]
-debug = true
 source_paths = ["src/ytmcp/domain/", "src/ytmcp/services/quota_guard.py"]
 pytest_add_cli_args_test_selection = ["tests/unit/", "tests/security/", "tests/negative/"]
