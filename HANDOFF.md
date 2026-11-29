@@ -19,7 +19,7 @@ Status:
 | Member | Done on `main` | Remaining |
 |---|---|---|
 | A | B22 part 2, B24, B25, B31 (all items) | none; available for reviews |
-| B | B23 (done on Member A's account) | B26, B27, B32 |
+| B | B23, B26 (done on Member A's account) | B27, B32 |
 | C | none | B28, B29, B30, B33 |
 
 Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`, `B31`). Section 3.5 lists what they give you.
@@ -28,13 +28,12 @@ Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`
 
 ```
 Done:                 B22p2, B24, B25, B31 (A)
-Done:                 B23 (ranker)
-Start now:            B26, B32 (B)      B28, B29, B30 (C)
-Then:                 B27 (B, needs B26)
+Done:                 B23 (ranker), B26 (similar videos, summary)
+Start now:            B27, B32 (B)      B28, B29, B30 (C)
 Last:                 B33 (C, needs B31, which is done, and B26 for the happy path)
 ```
 
-Cross-member blockers: B23 is done, so B26 and B28 can start. B33's happy-path evaluation needs B26 (B), because the skill's first two steps call `summarise_video` and `find_similar_videos`. B30's dependency on B22 is already met. Merge B26 early.
+Cross-member blockers: none left. B23 and B26 are done, so B27, B28 and B33 can all start; the video-to-playlist skill now runs end to end.
 
 ## 3. Integration seams (who provides, who consumes)
 
@@ -100,6 +99,7 @@ Rules for these files:
   - B33's evaluation runner can reuse all three.
 - **MCP system tests:** start the server with `YTMCP_DATA_DIR` set to a temporary folder (`build_server` now opens a database there) and `BROWSER=true` (so the oob mode never opens a real browser). `ClientSession(..., elicitation_callback=...)` makes the client advertise elicitation; see `tests/system/test_fr5_confirm.py`.
 - **Ranker** (`domain/ranker.py`, B23): `rank_videos` and `rank_channels` as in section 3.1, plus the pure helpers `video_components`, `channel_components`, `combine` and `upload_rate`. Pass the weights from `settings.similarity.video.model_dump()` or `settings.similarity.channel.model_dump()`, and the field weights from `similarity.field_weight_*`. Tag similarity is undefined when either video has no tags; B26 adds its notice for a seed without tags.
+- **SimilarityService** (`services/similarity_service.py`, B26): `similar_videos(video, limit, filters)` returns `SimilarVideos(results, notices)` and `summarise(video)` returns `VideoSummary(video, chapters)`; `VideoFilters` holds the local filters. Videos are cached under `video:<id>` (shared with PlaylistService), searches under `search:video:<n>:<query>`. B27 adds `similar_channels` to the same class.
 - **Skill:** `skills/video-to-playlist/SKILL.md` is final. B33 writes its evaluations; the quota stop in step 2 is 760 units.
 
 ## 4. Per-item checklist
