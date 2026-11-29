@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from ytmcp.domain.tokenizer import tokenize
 from ytmcp.errors import ChannelRequired, NotFoundOrPrivate, UpstreamError
 from ytmcp.models import Channel, PlaylistItem, Visibility
 from ytmcp.providers.api_provider import ApiBackedProvider
@@ -23,11 +24,91 @@ __all__ = [
 ]
 
 
-class FixtureTransport:
-    """Transport that reads pre-recorded fixture JSON files from disk."""
+_USER_SCOPED = ("mine", "myRating", "forHandle", "forUsername")
 
-    def __init__(self, fixture_dir: str | Path) -> None:
+
+def _doc_tokens(*texts: object) -> set[str]:
+    tokens: set[str] = set()
+    for text in texts:
+        if isinstance(text, str):
+            tokens.update(tokenize(text))
+        elif isinstance(text, list):
+            tokens.update(tokenize(" ".join(t for t in text if isinstance(t, str))))
+    return tokens
+
+
+class FixtureTransport:
+    """Transport that reads pre-recorded fixture JSON files from disk.
+
+    When no exact file exists and synthetic_fallback is true, id lookups and searches
+    are answered from an index of the recorded videos and channels (provider.md
+    section 8). The fallback is synthetic: it is deterministic but is not the real
+    YouTube search ranking.
+    """
+
+    def __init__(self, fixture_dir: str | Path, *, synthetic_fallback: bool = True) -> None:
         self.fixture_dir = Path(fixture_dir)
+        self.synthetic_fallback = synthetic_fallback
+        self.synthetic_calls: list[tuple[str, dict[str, Any]]] = []
+        self._index: dict[str, dict[str, dict[str, Any]]] | None = None
+
+    def _build_index(self) -> dict[str, dict[str, dict[str, Any]]]:
+        if self._index is None:
+            index: dict[str, dict[str, dict[str, Any]]] = {"videos_list": {}, "channels_list": {}}
+            for path in sorted(self.fixture_dir.glob("*.json")):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(data, dict) or data.get("status", 200) >= 400:
+                    continue
+                bucket = index.get(str(data.get("method")))
+                response = data.get("response")
+                if bucket is None or not isinstance(response, dict):
+                    continue
+                for item in response.get("items") or []:
+                    if isinstance(item, dict) and isinstance(item.get("id"), str):
+                        bucket.setdefault(item["id"], item)
+            self._index = index
+        return self._index
+
+    def _fallback(self, method: str, params: Params) -> dict[str, Any] | None:
+        if any(k in params for k in _USER_SCOPED):
+            return None
+        if method in ("videos_list", "channels_list") and "id" in params:
+            bucket = self._build_index()[method]
+            if not bucket:  # nothing recorded to answer from: keep FixtureMissing
+                return None
+            ids = str(params["id"]).split(",")
+            return {"items": [bucket[i] for i in ids if i in bucket]}
+        if method == "search_list":
+            return self._search(params)
+        return None
+
+    def _search(self, params: Params) -> dict[str, Any] | None:
+        kind = str(params.get("type", "video"))
+        if kind not in ("video", "channel"):
+            return None
+        query = set(tokenize(str(params.get("q", ""))))
+        scored: list[tuple[int, str]] = []
+        source = "videos_list" if kind == "video" else "channels_list"
+        for item_id, item in self._build_index()[source].items():
+            snippet = item.get("snippet") or {}
+            if kind == "video":
+                tokens = _doc_tokens(snippet.get("title"), snippet.get("tags"))
+            else:
+                branding = (item.get("brandingSettings") or {}).get("channel") or {}
+                tokens = _doc_tokens(
+                    snippet.get("title"), snippet.get("description"), branding.get("keywords")
+                )
+            score = len(query & tokens)
+            if score >= 1:
+                scored.append((-score, item_id))
+        scored.sort()
+        limit = int(str(params.get("maxResults", 5)))
+        key = "videoId" if kind == "video" else "channelId"
+        items = [{"id": {"kind": f"youtube#{kind}", key: i}} for _, i in scored[:limit]]
+        return {"items": items}
 
     def call(self, method: str, params: Params) -> dict[str, Any]:
         """Read matching fixture JSON file or raise FixtureMissing / ApiHttpError."""
@@ -36,6 +117,11 @@ class FixtureTransport:
         file_path = self.fixture_dir / expected_filename
 
         if not file_path.is_file():
+            if self.synthetic_fallback and self.fixture_dir.is_dir():
+                answer = self._fallback(method, params)
+                if answer is not None:
+                    self.synthetic_calls.append((method, dict(params)))
+                    return answer
             raise FixtureMissing(f"Fixture file missing: {expected_filename}")
 
         try:
