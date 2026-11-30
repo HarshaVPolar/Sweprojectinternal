@@ -304,3 +304,11 @@ def test_estimate_is_fast(make: Any) -> None:
 
     assert res == 20
     assert elapsed < 0.005
+
+
+def test_reserve_is_rounded_down_to_whole_units(make: Any) -> None:
+    # H2: 999 x 5 % = 49.95; the reserve is a whole number of units, rounded down.
+    guard, _, _, _ = make(env={"YTMCP_QUOTA__DAILY_BUDGET": "999"})
+    status = guard.status()
+    assert status.reserve == 49
+    assert status.remaining == 999 - 49

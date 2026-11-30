@@ -312,3 +312,23 @@ def test_request_log_not_counted(
 
 def test_constant() -> None:
     assert EXHAUSTED_ENDPOINT == "__exhausted__"
+
+
+# --- H2 mutation testing ---------------------------------------------------------------
+
+
+def test_spent_for_a_non_string_id_is_zero(
+    ledger_env: tuple[QuotaLedger, FakeClock, sqlite3.Connection, pathlib.Path],
+) -> None:
+    ledger, _, _, _ = ledger_env
+    ledger.record("r1", "search_list", 100)
+    assert ledger.spent_for(None) == 0  # type: ignore[arg-type]
+    assert ledger.spent_for(1) == 0  # type: ignore[arg-type]
+
+
+def test_exhausted_marker_records_when_it_was_set(
+    ledger_env: tuple[QuotaLedger, FakeClock, sqlite3.Connection, pathlib.Path],
+) -> None:
+    ledger, clock, conn, _ = ledger_env
+    ledger.mark_exhausted()
+    assert rows(conn)[0]["created_at"] == clock.now().isoformat()

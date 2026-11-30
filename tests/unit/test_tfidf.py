@@ -1,4 +1,5 @@
 import dataclasses
+import math
 
 import pytest
 
@@ -227,3 +228,50 @@ def test_immutability() -> None:
     assert isinstance(corpus, Corpus)
     with pytest.raises(dataclasses.FrozenInstanceError):
         corpus.n_docs = 5  # type: ignore[misc]
+
+
+# --- H2 mutation testing: cases the mutants showed were untested -----------------------
+
+
+def test_repeated_token_accumulates_its_weight() -> None:
+    doc = TextDoc(id="d", title="matrix matrix", description="vector")
+    v = vectorise(doc, build_corpus([doc]))
+    # counts: matrix 3 + 3 = 6, vector 1; one document, so every idf is equal.
+    assert v["matrix"] == pytest.approx(6 / 37**0.5)
+    assert v["vector"] == pytest.approx(1 / 37**0.5)
+
+
+def test_custom_weights_are_kept_for_a_non_empty_corpus() -> None:
+    doc = TextDoc(id="d", title="linear", tags=["matrix"], description="vector")
+    corpus = build_corpus([doc], title_weight=5, tags_weight=4, description_weight=2)
+    assert (corpus.title_weight, corpus.tags_weight, corpus.description_weight) == (5, 4, 2)
+    v = vectorise(doc, corpus)
+    assert v["linear"] / v["vector"] == pytest.approx(5 / 2)
+    assert v["matrix"] / v["vector"] == pytest.approx(4 / 2)
+
+
+def test_single_token_of_weight_one_is_a_unit_vector() -> None:
+    doc = TextDoc(id="d", description="pasta")
+    assert vectorise(doc, build_corpus([doc])) == {"pasta": pytest.approx(1.0)}
+
+
+def test_one_document_corpus_has_idf_one() -> None:
+    corpus = build_corpus([TextDoc(id="d", title="linear algebra")])
+    assert corpus.df == {"linear": 1, "algebra": 1}
+    assert corpus.idf == {"linear": pytest.approx(1.0), "algebra": pytest.approx(1.0)}
+
+
+def test_unseen_term_idf_against_a_seen_term() -> None:
+    corpus = build_corpus(
+        [
+            TextDoc(id="d1", title="linear algebra basics"),
+            TextDoc(id="d2", title="linear algebra vectors"),
+            TextDoc(id="d3", title="cooking pasta basics"),
+        ]
+    )
+    v = vectorise(TextDoc(id="q", title="linear quantum"), corpus)
+    seen = math.log((1 + 3) / (1 + 2)) + 1  # "linear": df 2 of 3 documents
+    unseen = math.log((1 + 3) / 1) + 1  # "quantum": not in the corpus
+    norm = math.hypot(seen, unseen)
+    assert v["linear"] == pytest.approx(seen / norm)
+    assert v["quantum"] == pytest.approx(unseen / norm)
