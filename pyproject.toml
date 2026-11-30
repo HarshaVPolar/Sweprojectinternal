@@ -143,7 +143,13 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [tool.mutmut]
-source_paths = ["src/ytmcp/domain/", "src/ytmcp/services/quota_guard.py"]
+source_paths = [
+    "src/ytmcp/domain/",
+    "src/ytmcp/services/quota_guard.py",
+    "src/ytmcp/infra/quota_ledger.py",
+    "src/ytmcp/services/confirmation_gate.py",
+    "src/ytmcp/infra/approval_server.py",
+]
 pytest_add_cli_args_test_selection = ["tests/unit/", "tests/security/", "tests/negative/"]
 also_copy = [
     ".github/",

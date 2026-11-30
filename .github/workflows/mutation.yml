@@ -24,9 +24,17 @@ jobs:
       - run: python -m mutmut results > mutmut-results.txt
         if: always()
         continue-on-error: true
+      # The diff of every surviving mutant, for triage (H2).
+      - run: |
+          grep -E ': (survived|timeout)$' mutmut-results.txt | sed 's/^ *//; s/: .*//' |
+            while read -r name; do echo "=== $name"; python -m mutmut show "$name"; done > mutmut-survivors.txt
+        if: always()
+        continue-on-error: true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: mutmut-results
-          path: mutmut-results.txt
+          path: |
+            mutmut-results.txt
+            mutmut-survivors.txt
           if-no-files-found: ignore
