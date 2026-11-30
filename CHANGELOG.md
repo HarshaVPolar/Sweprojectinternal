@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+- Purge command `scripts/purge_cache.py` (all cached data and proposals, `--expired-only`, `--tokens`), privacy notice and YouTube API Services attribution in docs/user/guide.md and the README (H3).
 - Repository structure, tooling and CI skeleton (Stage 0).
 - SRS v1.0 and SRS Addendum 1 (approval gate, PARTIALLY_CREATED state, error codes, resolutions of the open items).
 - Agent Skills drafts: brain-ingest, brain-refine, brain-query, and stubs for video-to-playlist and local-check.
@@ -16,3 +17,7 @@ All notable changes to this project are documented here. The format follows Keep
 - Elicitation spike result and the completed task briefs B01 to B33.
 - Task brief stubs B01 to B33, a seeded traceability matrix and the project issue backlog.
 - Team workflow note: shared ownership, optional reviews, no fixed roles.
+
+### Fixed
+
+- Windows: the skill-eval script crashed when removing its temp folders, and the gate-bypass test compared Windows paths; CI on Windows and macOS now runs the full suite (H6).

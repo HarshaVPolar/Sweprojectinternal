@@ -20,3 +20,9 @@ Trunk-based. main is protected. Branches are short-lived: feat/Bxx-name, fix/iss
 ## Rules for contributors and AI agents
 
 See AGENTS.md.
+
+## Privacy and attribution
+
+What data ytmcp reads, how long it is cached and how to delete it (`python scripts/purge_cache.py`): see the privacy notice in docs/user/guide.md.
+
+This project uses YouTube API Services. Users agree to the [YouTube Terms of Service](https://www.youtube.com/t/terms); see also the [Google Privacy Policy](https://policies.google.com/privacy).

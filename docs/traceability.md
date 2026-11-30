@@ -11,6 +11,7 @@ Seeded from SRS Appendix E and maintained alongside implementation. Columns are 
 | FR-5 | PlaylistService, ConstraintSolver, ConfirmationGate, propose_playlist and confirm_playlist tools, FixtureTransport fallbacks | B11, B12, B13, B22, B24, B25 | | | unit constraints and durations; system FR-5; negative channel required and partial resume | video-to-playlist (steps 3 to 5) | [[iso8601-durations]], [[playlist-constraints]] |
 | QTA, TQ-6 | QuotaGuard, QuotaLedger | B16 | | | unit and system reject-before-call; negative quotaExceeded | video-to-playlist (SK-6) | [[youtube-api-quota]] |
 | SEC-1, SEC-2 | OAuthManager, TokenStore | B19, B20 | | | security scopes and storage; negative expired token | - | [[oauth-testing-mode]] |
+| SEC-7, NFR-CMP-1, BR-5 | scripts/purge_cache.py (Cache.purge, purge_expired, TokenStore.delete), privacy notice and attribution in docs/user/guide.md and README | H3 | #21 | | unit purge (all, expired only, tokens, kept tables, nothing readable after purge, confirmation, file closed) | - | - |
 | SEC-4 | InputValidator, Sanitiser | B10 | | | unit; security fuzz | - | [[prompt-injection]] |
 | SEC-5, SEC-6 | ConfirmationGate, LoopbackApprovalServer, Sanitiser | B10, B22, B25, B31 | | | security gate bypass and injection corpus; system FR-5; skill text checks | video-to-playlist (SK-3) | [[prompt-injection]], [[approval-gate-design]] * |
 | QTA-6, UI-5 | get_quota_status, get_auth_status, four resources, per-call quota report | B30 | | | system status tools and resources (real ledger, spent and remaining, no token value) | - | - |
