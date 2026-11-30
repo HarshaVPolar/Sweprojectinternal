@@ -16,7 +16,7 @@ Seeded from SRS Appendix E and maintained alongside implementation. Columns are 
 | QTA-6, UI-5 | get_quota_status, get_auth_status, four resources, per-call quota report | B30 | | | system status tools and resources (real ledger, spent and remaining, no token value) | - | - |
 | SEC-11, NFR-REL-1, NFR-REL-2 | RateLimiter (wraps every tool), LiveYouTubeProvider | B15, B21, B30 | | | unit; negative rate limit and API errors; system rate limit over MCP | - | [[rate-limiting-backoff]] * |
 | SE-6, TQ-5 | YouTubeProvider and implementations | B04, B06, B21 | | | integration contract tests | local-check | [[provider-pattern]] *, [[fixture-recording-strategy]] |
-| SK-1 to SK-8 | skills/video-to-playlist | B31, B33 | | | skill evals | video-to-playlist | [[agent-skills-format]] |
+| SK-1 to SK-8, TQ-7 | skills/video-to-playlist, evals/, scripts/run_skill_evals.py | B31, B33 | | | skill evals (four scenarios, server side automated; client side human-judged) | video-to-playlist | [[agent-skills-format]] |
 | SK-9 to SK-12 | scripts/local_check.py | B32 | | | skill eval | local-check | [[local-check-design]] * |
 | SK-13 to SK-16 | brain/ vault and skills | Stage 1 | | | CI brain-note validation | brain-ingest, brain-refine, brain-query | [[para-method]] *, [[second-brain-schema]] * |
 | NFR-PERF-1 to NFR-PERF-6, NFR-MNT-2, NFR-POR-1 | benchmarks and CI | B18, H1 | | | benchmarks; 3-OS matrix; coverage gates | - | [[sqlite-wal]] |

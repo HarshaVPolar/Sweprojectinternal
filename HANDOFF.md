@@ -20,7 +20,7 @@ Status:
 |---|---|---|
 | A | B22 part 2, B24, B25, B31 (all items) | none; available for reviews |
 | B | B23, B26, B27, B32 (all done on Member A's account) | none |
-| C | B28, B29, B30 (done on Member A's account) | B33 |
+| C | B28, B29, B30, B33 (all done on Member A's account) | none |
 
 Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`, `B31`). Section 3.5 lists what they give you.
 
@@ -30,7 +30,7 @@ Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`
 Done:                 B22p2, B24, B25, B31 (A)
 Done:                 B23, B26, B27, B32 (Member B's items)
 Done:                 B28, B29, B30 (Member C's items)
-Last:                 B33 (C, needs B31, which is done, and B26 for the happy path)
+Done:                 B33 (Member C's item)
 ```
 
 Cross-member blockers: none left. B23 and B26 are done, so B28 and B33 can start; the video-to-playlist skill now runs end to end.
