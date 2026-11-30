@@ -1,10 +1,12 @@
 """Composition root and MCP server setup."""
 
+import asyncio
 import functools
 import inspect
 import logging
 import os
 import sqlite3
+import threading
 import uuid
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -69,6 +71,7 @@ DEFAULT_RAW_DIR = DEFAULT_FIXTURE_DIR.parent / "_raw"
 LEDGER_REQUEST_ID = "server"
 # The request id of the tool call in progress; live quota is recorded under it (UI-5).
 CURRENT_REQUEST: ContextVar[str | None] = ContextVar("ytmcp_tool_request", default=None)
+LOCK_POLL_S = 0.005  # how often an async handler retries the handler lock (issue #66)
 
 
 def stub_quota_status(settings: Settings, clock: Clock) -> QuotaStatus:
@@ -206,11 +209,17 @@ def harden_logging() -> None:
 
 
 class LimitedServer:
-    """Registers every tool behind the RateLimiter and the per-call quota report (B30)."""
+    """Registers every tool behind the RateLimiter and the per-call quota report (B30).
+
+    Tools and resources also run one at a time under a single lock (issue #66): the MCP SDK runs
+    synchronous handlers in worker threads, and they all share the one SQLite connection, which
+    must not be used by two threads at once (infra/db.connect). Overlapping calls queue.
+    """
 
     def __init__(self, server: Any, rt: Runtime) -> None:
         self._server = server
         self._rt = rt
+        self._lock = threading.Lock()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._server, name)
@@ -222,6 +231,39 @@ class LimitedServer:
             return register(self._wrap(fn))
 
         return decorate
+
+    def resource(self, *args: Any, **kwargs: Any) -> Callable[[Any], Any]:
+        register = self._server.resource(*args, **kwargs)
+
+        def decorate(fn: Any) -> Any:
+            return register(self._serialised(fn))
+
+        return decorate
+
+    async def _acquire_async(self) -> None:
+        """Wait for the lock without blocking the event loop; cancellation never leaks it."""
+        while not self._lock.acquire(blocking=False):
+            await asyncio.sleep(LOCK_POLL_S)
+
+    def _serialised(self, fn: Any) -> Any:
+        if inspect.iscoroutinefunction(fn):
+
+            @functools.wraps(fn)
+            async def run_async(*args: Any, **kwargs: Any) -> Any:
+                await self._acquire_async()
+                try:
+                    return await fn(*args, **kwargs)
+                finally:
+                    self._lock.release()
+
+            return run_async
+
+        @functools.wraps(fn)
+        def run(*args: Any, **kwargs: Any) -> Any:
+            with self._lock:
+                return fn(*args, **kwargs)
+
+        return run
 
     def _begin(self) -> tuple[Any, Any]:
         """Set a fresh request id and pass the rate limiter; returns (token, refusal)."""
@@ -244,6 +286,7 @@ class LimitedServer:
 
             @functools.wraps(fn)
             async def run_async(*args: Any, **kwargs: Any) -> Any:
+                await self._acquire_async()
                 token, refusal = self._begin()
                 try:
                     return (
@@ -251,16 +294,18 @@ class LimitedServer:
                     )
                 finally:
                     CURRENT_REQUEST.reset(token)
+                    self._lock.release()
 
             return run_async
 
         @functools.wraps(fn)
         def run(*args: Any, **kwargs: Any) -> Any:
-            token, refusal = self._begin()
-            try:
-                return refusal if refusal is not None else self._finish(fn(*args, **kwargs))
-            finally:
-                CURRENT_REQUEST.reset(token)
+            with self._lock:
+                token, refusal = self._begin()
+                try:
+                    return refusal if refusal is not None else self._finish(fn(*args, **kwargs))
+                finally:
+                    CURRENT_REQUEST.reset(token)
 
         return run
 
@@ -333,5 +378,5 @@ def build_server(
     for registrar in TOOL_REGISTRARS:
         registrar(limited, deps)
     for resource in RESOURCE_REGISTRARS:
-        resource(server, deps)
+        resource(limited, deps)
     return server

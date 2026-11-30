@@ -21,4 +21,5 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Fixed
 
+- Overlapping tool or resource calls shared the SQLite connection across worker threads and failed; handlers now run one at a time under a lock (#66).
 - Windows: the skill-eval script crashed when removing its temp folders, and the gate-bypass test compared Windows paths; CI on Windows and macOS now runs the full suite (H6, #65).
