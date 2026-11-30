@@ -1245,3 +1245,75 @@ def test_page_stop_failure(
     entries = audit.list(pid)
     assert len(entries) == 1
     assert entries[0].event == "confirm"
+
+
+# --- H2 mutation testing: cases the surviving mutants showed were untested ---------------
+
+GateEnv = tuple[Callable[..., ConfirmationGate], sqlite3.Connection, FakeClock, AuditLog, Path]
+
+
+def test_secret_file_in_a_new_nested_folder(tmp_path: Path) -> None:
+    key_path = tmp_path / "a" / "b" / "secret.key"
+    assert len(load_or_create_secret(key_path)) == 32
+
+
+def test_secret_file_created_by_another_process_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Another process writes the key between the is_file() check and os.open: the existing key
+    # is used (FileExistsError branch), and a damaged one is still refused.
+    good = tmp_path / "good.key"
+    good.write_bytes(b"g" * 32)
+    bad = tmp_path / "bad.key"
+    bad.write_bytes(b"b" * 31)
+    monkeypatch.setattr(Path, "is_file", lambda self: False)
+    assert load_or_create_secret(good) == b"g" * 32
+    with pytest.raises(ValueError, match="32 bytes"):
+        load_or_create_secret(bad)
+
+
+def test_the_expiry_instant_itself_is_expired(
+    gate_env: GateEnv, make_proposal_row: Callable[..., str]
+) -> None:
+    gate, conn, clock, _, _ = gate_env
+    page = FakePage()
+    g = gate(mode="oob", page=page)
+
+    # verify_and_consume at exactly expires_at (15 min after creation)
+    pid = make_proposal_row(conn, clock)
+    asyncio.run(g.request_approval(load_proposal(conn, pid), FakeCtx()))
+    assert g.decide(pid, "approve", page.starts[-1][2]) is True
+    clock.advance(900)
+    with pytest.raises(ProposalInvalid, match="expired"):
+        g.verify_and_consume(pid)
+    clock.advance(-900)
+
+    # decide at exactly expires_at
+    pid2 = make_proposal_row(conn, clock)
+    asyncio.run(g.request_approval(load_proposal(conn, pid2), FakeCtx()))
+    clock.advance(900)
+    assert g.decide(pid2, "approve", page.starts[-1][2]) is False
+    clock.advance(-900)
+
+    # request_approval at exactly expires_at
+    pid3 = make_proposal_row(conn, clock)
+    proposal3 = load_proposal(conn, pid3)
+    clock.advance(900)
+    with pytest.raises(ProposalInvalid, match="expired"):
+        asyncio.run(g.request_approval(proposal3, FakeCtx()))
+    clock.advance(-900)
+
+
+@pytest.mark.parametrize(("decision", "answer"), [("approve", "granted"), ("decline", "denied")])
+def test_asking_again_after_a_decision_returns_it_without_a_new_page(
+    gate_env: GateEnv, make_proposal_row: Callable[..., str], decision: str, answer: str
+) -> None:
+    gate, conn, clock, _, _ = gate_env
+    page = FakePage()
+    g = gate(mode="oob", page=page)
+    pid = make_proposal_row(conn, clock)
+    asyncio.run(g.request_approval(load_proposal(conn, pid), FakeCtx()))
+    assert g.decide(pid, decision, page.starts[-1][2]) is True
+    starts = len(page.starts)
+    assert asyncio.run(g.request_approval(load_proposal(conn, pid), FakeCtx())) == answer
+    assert len(page.starts) == starts
