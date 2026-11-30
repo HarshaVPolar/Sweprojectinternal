@@ -27,12 +27,14 @@ from ytmcp.providers.fixture import FixtureYouTubeProvider
 from ytmcp.providers.live import LiveTransport, LiveYouTubeProvider
 from ytmcp.providers.recording import RecordingProvider
 from ytmcp.services.confirmation_gate import ConfirmationGate, load_or_create_secret
+from ytmcp.services.engagement_service import EngagementService
 from ytmcp.services.playlist_service import PlaylistService
 from ytmcp.services.quota_guard import QuotaGuard
 from ytmcp.services.recommendation_service import RecommendationService
 from ytmcp.services.similarity_service import SimilarityService
 from ytmcp.tools import (
     ToolDeps,
+    analyse_engagement,
     confirm_playlist,
     find_similar_channels,
     find_similar_videos,
@@ -102,6 +104,7 @@ TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
     summarise_video.register,
     find_similar_channels.register,
     recommend_videos.register,
+    analyse_engagement.register,
 )
 
 
@@ -193,6 +196,7 @@ def build_server(settings: Settings, clock: Clock | None = None) -> FastMCP:
         recommendation_service=RecommendationService(
             rt.provider, rt.guard, rt.cache, rt.clock, settings
         ),
+        engagement_service=EngagementService(rt.provider, rt.guard, rt.cache, rt.clock, settings),
     )
     for registrar in TOOL_REGISTRARS:
         registrar(server, deps)

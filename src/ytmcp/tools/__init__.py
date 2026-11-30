@@ -9,6 +9,7 @@ from mcp.types import TextContent
 from ytmcp.models import QuotaStatus, ToolResult
 
 if TYPE_CHECKING:
+    from ytmcp.services.engagement_service import EngagementService
     from ytmcp.services.playlist_service import PlaylistService
     from ytmcp.services.recommendation_service import RecommendationService
     from ytmcp.services.similarity_service import SimilarityService
@@ -22,6 +23,7 @@ class ToolDeps:
     playlist_service: "PlaylistService | None" = None
     similarity_service: "SimilarityService | None" = None
     recommendation_service: "RecommendationService | None" = None
+    engagement_service: "EngagementService | None" = None
 
 
 def render_result(result: ToolResult) -> list[TextContent]:
