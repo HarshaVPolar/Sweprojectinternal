@@ -13,7 +13,8 @@ Seeded from SRS Appendix E and maintained alongside implementation. Columns are 
 | SEC-1, SEC-2 | OAuthManager, TokenStore | B19, B20 | | | security scopes and storage; negative expired token | - | [[oauth-testing-mode]] |
 | SEC-4 | InputValidator, Sanitiser | B10 | | | unit; security fuzz | - | [[prompt-injection]] |
 | SEC-5, SEC-6 | ConfirmationGate, LoopbackApprovalServer, Sanitiser | B10, B22, B25, B31 | | | security gate bypass and injection corpus; system FR-5; skill text checks | video-to-playlist (SK-3) | [[prompt-injection]], [[approval-gate-design]] * |
-| SEC-11, NFR-REL-1, NFR-REL-2 | RateLimiter, LiveYouTubeProvider | B15, B21, B30 | | | unit; negative rate limit and API errors | - | [[rate-limiting-backoff]] * |
+| QTA-6, UI-5 | get_quota_status, get_auth_status, four resources, per-call quota report | B30 | | | system status tools and resources (real ledger, spent and remaining, no token value) | - | - |
+| SEC-11, NFR-REL-1, NFR-REL-2 | RateLimiter (wraps every tool), LiveYouTubeProvider | B15, B21, B30 | | | unit; negative rate limit and API errors; system rate limit over MCP | - | [[rate-limiting-backoff]] * |
 | SE-6, TQ-5 | YouTubeProvider and implementations | B04, B06, B21 | | | integration contract tests | local-check | [[provider-pattern]] *, [[fixture-recording-strategy]] |
 | SK-1 to SK-8 | skills/video-to-playlist | B31, B33 | | | skill evals | video-to-playlist | [[agent-skills-format]] |
 | SK-9 to SK-12 | scripts/local_check.py | B32 | | | skill eval | local-check | [[local-check-design]] * |

@@ -20,7 +20,7 @@ Status:
 |---|---|---|
 | A | B22 part 2, B24, B25, B31 (all items) | none; available for reviews |
 | B | B23, B26, B27, B32 (all done on Member A's account) | none |
-| C | B28, B29 (done on Member A's account) | B30, B33 |
+| C | B28, B29, B30 (done on Member A's account) | B33 |
 
 Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`, `B31`). Section 3.5 lists what they give you.
 
@@ -29,8 +29,7 @@ Test reports for the finished items are in `reports/` (`B22-part2`, `B24`, `B25`
 ```
 Done:                 B22p2, B24, B25, B31 (A)
 Done:                 B23, B26, B27, B32 (Member B's items)
-Done:                 B28, B29 (Member C's items)
-Start now:            B30 (C)
+Done:                 B28, B29, B30 (Member C's items)
 Last:                 B33 (C, needs B31, which is done, and B26 for the happy path)
 ```
 
@@ -67,8 +66,8 @@ These files are edited by almost every item from B24 to B30:
 
 | File | What each item adds |
 |---|---|
-| `src/ytmcp/server.py` | Done (B24, B25): `Runtime` and `build_runtime(settings, clock=None, provider=None)` give `settings, clock, conn, cache, ledger, guard, audit, provider`; `build_server` builds the `ConfirmationGate` and `PlaylistService` from it. You add: build your service in `build_server` from `rt.*` the same way, pass it into `ToolDeps`, and append your registrar to `TOOL_REGISTRARS`. B30 wraps every tool with `RateLimiter.acquire("default")`. |
-| `src/ytmcp/tools/__init__.py` | `ToolDeps` has `quota_status` and `playlist_service`. Add one optional field per service (default `None`, type imported under `TYPE_CHECKING` like `playlist_service`). B30 adds the shared quota report helper. |
+| `src/ytmcp/server.py` | Done (B24, B25): `Runtime` and `build_runtime(settings, clock=None, provider=None)` give `settings, clock, conn, cache, ledger, guard, audit, provider`; `build_server` builds the `ConfirmationGate` and `PlaylistService` from it. You add: build your service in `build_server` from `rt.*` the same way, pass it into `ToolDeps`, and append your registrar to `TOOL_REGISTRARS`. Done (B30): `build_server` registers tools through `LimitedServer`, which runs `RateLimiter.acquire("default")` first and fills `quota.spent` and `quota.remaining` afterwards. `build_server(settings, clock=None, *, provider=None, oauth=None)` takes fakes for tests. |
+| `src/ytmcp/tools/__init__.py` | `ToolDeps` has `quota_status` and `playlist_service`. Add one optional field per service (default `None`, type imported under `TYPE_CHECKING` like `playlist_service`). Done (B30): `with_quota` and `rate_limited` build the quota report; tools need not compute spent or remaining. |
 | `src/ytmcp/providers/fixture.py` | Done (B24): the provider.md section 8 fallbacks exist, including channel search for B27. Do not reimplement them. |
 | `pyproject.toml` | The sanitiser exception for tools and resources is already in the "tools and resources use services only" contract (with `unmatched_ignore_imports_alerting = "none"`). Add nothing for it. |
 | `tests/unit/test_server.py`, `tests/system/test_server_boot.py` | Both list the registered tool names. Add your tool name to both lists when you register a tool. |
