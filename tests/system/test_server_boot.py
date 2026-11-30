@@ -51,6 +51,7 @@ def test_lists_the_tool(tmp_path: Path) -> None:
                     "confirm_playlist",
                     "find_similar_channels",
                     "find_similar_videos",
+                    "get_auth_status",
                     "get_quota_status",
                     "propose_playlist",
                     "recommend_videos",

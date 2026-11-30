@@ -1,9 +1,13 @@
 """Composition root and MCP server setup."""
 
+import functools
+import inspect
 import logging
 import os
 import sqlite3
+import uuid
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,20 +17,33 @@ try:
 except ImportError:
     from mcp.server.mcpserver import MCPServer as FastMCP  # type: ignore[no-redef]
 
+import ytmcp.tools as tools_pkg
 from ytmcp.config import Settings
+from ytmcp.errors import RateLimited, YtmcpError
 from ytmcp.infra.approval_server import LoopbackApprovalServer
 from ytmcp.infra.audit_log import AuditLog
 from ytmcp.infra.cache import Cache
 from ytmcp.infra.clock import Clock, SystemClock
 from ytmcp.infra.db import connect, migrate
+from ytmcp.infra.oauth import OAuthManager
 from ytmcp.infra.quota_ledger import QuotaLedger
+from ytmcp.infra.rate_limiter import RateLimiter
+from ytmcp.infra.token_store import TokenStore
 from ytmcp.logging_setup import RedactingFilter
 from ytmcp.models import QuotaStatus
 from ytmcp.providers.base import YouTubeProvider
 from ytmcp.providers.fixture import FixtureYouTubeProvider
 from ytmcp.providers.live import LiveTransport, LiveYouTubeProvider
 from ytmcp.providers.recording import RecordingProvider
-from ytmcp.services.confirmation_gate import ConfirmationGate, load_or_create_secret
+from ytmcp.resources import auth_status as auth_status_resource
+from ytmcp.resources import proposal as proposal_resource
+from ytmcp.resources import quota_status as quota_status_resource
+from ytmcp.resources import video as video_resource
+from ytmcp.services.confirmation_gate import (
+    ConfirmationGate,
+    load_or_create_secret,
+    load_proposal,
+)
 from ytmcp.services.engagement_service import EngagementService
 from ytmcp.services.playlist_service import PlaylistService
 from ytmcp.services.quota_guard import QuotaGuard
@@ -38,6 +55,7 @@ from ytmcp.tools import (
     confirm_playlist,
     find_similar_channels,
     find_similar_videos,
+    get_auth_status,
     get_quota_status,
     propose_playlist,
     recommend_videos,
@@ -49,6 +67,8 @@ DEFAULT_FIXTURE_DIR = (
 )
 DEFAULT_RAW_DIR = DEFAULT_FIXTURE_DIR.parent / "_raw"
 LEDGER_REQUEST_ID = "server"
+# The request id of the tool call in progress; live quota is recorded under it (UI-5).
+CURRENT_REQUEST: ContextVar[str | None] = ContextVar("ytmcp_tool_request", default=None)
 
 
 def stub_quota_status(settings: Settings, clock: Clock) -> QuotaStatus:
@@ -98,6 +118,7 @@ def create_provider(
 
 TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
     get_quota_status.register,
+    get_auth_status.register,
     propose_playlist.register,
     confirm_playlist.register,
     find_similar_videos.register,
@@ -105,6 +126,14 @@ TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
     find_similar_channels.register,
     recommend_videos.register,
     analyse_engagement.register,
+)
+
+
+RESOURCE_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
+    quota_status_resource.register,
+    video_resource.register,
+    proposal_resource.register,
+    auth_status_resource.register,
 )
 
 
@@ -120,12 +149,15 @@ class Runtime:
     guard: QuotaGuard
     audit: AuditLog
     provider: YouTubeProvider
+    oauth: Any
+    limiter: RateLimiter
 
 
 def build_runtime(
     settings: Settings,
     clock: Clock | None = None,
     provider: YouTubeProvider | None = None,
+    oauth: Any = None,
 ) -> Runtime:
     """Open the database under settings.data_dir, migrate it and build the shared services."""
     clk = clock if clock is not None else SystemClock(reset_tz=settings.quota.reset_tz)
@@ -147,9 +179,13 @@ def build_runtime(
             settings,
             api_key=os.environ.get("YT_API_KEY") or None,
             quota_recorder=lambda endpoint, units: ledger.record(
-                LEDGER_REQUEST_ID, endpoint, units
+                CURRENT_REQUEST.get() or LEDGER_REQUEST_ID, endpoint, units
             ),
         ),
+        oauth=oauth
+        if oauth is not None
+        else OAuthManager(TokenStore(conn, settings.data_dir, clk), clk),
+        limiter=RateLimiter(clk, settings.limits.rate_limit_per_min),
     )
 
 
@@ -165,11 +201,99 @@ def harden_logging() -> None:
             handler.addFilter(RedactingFilter())
 
 
-def build_server(settings: Settings, clock: Clock | None = None) -> FastMCP:
+class LimitedServer:
+    """Registers every tool behind the RateLimiter and the per-call quota report (B30)."""
+
+    def __init__(self, server: Any, rt: Runtime) -> None:
+        self._server = server
+        self._rt = rt
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._server, name)
+
+    def tool(self, *args: Any, **kwargs: Any) -> Callable[[Any], Any]:
+        register = self._server.tool(*args, **kwargs)
+
+        def decorate(fn: Any) -> Any:
+            return register(self._wrap(fn))
+
+        return decorate
+
+    def _begin(self) -> tuple[Any, Any]:
+        """Set a fresh request id and pass the rate limiter; returns (token, refusal)."""
+        token = CURRENT_REQUEST.set(uuid.uuid4().hex)
+        try:
+            self._rt.limiter.acquire("default")
+        except RateLimited as err:
+            return token, tools_pkg.rate_limited(
+                self._rt.guard.status().remaining, err.message, err.next_step
+            )
+        return token, None
+
+    def _finish(self, result: Any) -> Any:
+        rid = CURRENT_REQUEST.get() or LEDGER_REQUEST_ID
+        spent = self._rt.ledger.spent_for(rid)
+        return tools_pkg.with_quota(result, spent, self._rt.guard.status().remaining)
+
+    def _wrap(self, fn: Any) -> Any:
+        if inspect.iscoroutinefunction(fn):
+
+            @functools.wraps(fn)
+            async def run_async(*args: Any, **kwargs: Any) -> Any:
+                token, refusal = self._begin()
+                try:
+                    return (
+                        refusal if refusal is not None else self._finish(await fn(*args, **kwargs))
+                    )
+                finally:
+                    CURRENT_REQUEST.reset(token)
+
+            return run_async
+
+        @functools.wraps(fn)
+        def run(*args: Any, **kwargs: Any) -> Any:
+            token, refusal = self._begin()
+            try:
+                return refusal if refusal is not None else self._finish(fn(*args, **kwargs))
+            finally:
+                CURRENT_REQUEST.reset(token)
+
+        return run
+
+
+def auth_status_data(rt: Runtime) -> dict[str, Any]:
+    """has_token, scopes, expires_at and channel_present; never a token value (SEC-11)."""
+    status = rt.oauth.auth_status()
+    channel_present: bool | None = None
+    if status.has_token:
+        try:
+            channel_present = rt.provider.my_channel() is not None
+        except YtmcpError:
+            channel_present = None
+    return {
+        "has_token": bool(status.has_token),
+        "scopes": [str(s) for s in status.scopes],
+        "expires_at": status.expires_at.isoformat() if status.expires_at else None,
+        "channel_present": channel_present,
+    }
+
+
+def cached_video(rt: Runtime, video_id: str) -> dict[str, Any] | None:
+    """Cached normalised video metadata, or None; never calls the API."""
+    return rt.cache.get(f"video:{video_id}", "video")
+
+
+def build_server(
+    settings: Settings,
+    clock: Clock | None = None,
+    *,
+    provider: YouTubeProvider | None = None,
+    oauth: Any = None,
+) -> FastMCP:
     """Build and configure the FastMCP server instance."""
     server = FastMCP("ytmcp")
     harden_logging()
-    rt = build_runtime(settings, clock=clock)
+    rt = build_runtime(settings, clock=clock, provider=provider, oauth=oauth)
     gate = ConfirmationGate(
         rt.conn,
         rt.clock,
@@ -190,14 +314,20 @@ def build_server(settings: Settings, clock: Clock | None = None) -> FastMCP:
         audit=rt.audit,
     )
     deps = ToolDeps(
-        quota_status=lambda: stub_quota_status(settings, rt.clock),
+        quota_status=rt.guard.status,
         playlist_service=playlists,
         similarity_service=SimilarityService(rt.provider, rt.guard, rt.cache, rt.clock, settings),
         recommendation_service=RecommendationService(
             rt.provider, rt.guard, rt.cache, rt.clock, settings
         ),
         engagement_service=EngagementService(rt.provider, rt.guard, rt.cache, rt.clock, settings),
+        auth_status=lambda: auth_status_data(rt),
+        cached_video=lambda vid: cached_video(rt, vid),
+        load_proposal=lambda pid: load_proposal(rt.conn, pid),
     )
+    limited = LimitedServer(server, rt)
     for registrar in TOOL_REGISTRARS:
-        registrar(server, deps)
+        registrar(limited, deps)
+    for resource in RESOURCE_REGISTRARS:
+        resource(server, deps)
     return server
