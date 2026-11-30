@@ -146,9 +146,11 @@ allow_indirect_imports = true
 source_paths = ["src/ytmcp/domain/", "src/ytmcp/services/quota_guard.py"]
 pytest_add_cli_args_test_selection = ["tests/unit/", "tests/security/", "tests/negative/"]
 also_copy = [
+    ".github/",
     "config/",
     "docs/",
     "migrations/",
+    "requirements.lock",
     "scripts/",
     "src/ytmcp/__init__.py",
     "src/ytmcp/__main__.py",
@@ -159,6 +161,7 @@ also_copy = [
     "src/ytmcp/models.py",
     "src/ytmcp/providers/",
     "src/ytmcp/server.py",
-    "src/ytmcp/services/__init__.py",
+    "src/ytmcp/resources/",
+    "src/ytmcp/services/",
     "src/ytmcp/tools/",
 ]
