@@ -1,5 +1,6 @@
 """Composition root and MCP server setup."""
 
+import logging
 import os
 import sqlite3
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from ytmcp.infra.cache import Cache
 from ytmcp.infra.clock import Clock, SystemClock
 from ytmcp.infra.db import connect, migrate
 from ytmcp.infra.quota_ledger import QuotaLedger
+from ytmcp.logging_setup import RedactingFilter
 from ytmcp.models import QuotaStatus
 from ytmcp.providers.base import YouTubeProvider
 from ytmcp.providers.fixture import FixtureYouTubeProvider
@@ -145,9 +147,22 @@ def build_runtime(
     )
 
 
+def harden_logging() -> None:
+    """Keep secrets out of logs after the MCP SDK installs its INFO handlers.
+
+    httpx logs every request URL at INFO, and the API key travels as ?key=.
+    """
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    for handler in logging.getLogger().handlers:
+        if not any(isinstance(f, RedactingFilter) for f in handler.filters):
+            handler.addFilter(RedactingFilter())
+
+
 def build_server(settings: Settings, clock: Clock | None = None) -> FastMCP:
     """Build and configure the FastMCP server instance."""
     server = FastMCP("ytmcp")
+    harden_logging()
     rt = build_runtime(settings, clock=clock)
     gate = ConfirmationGate(
         rt.conn,
