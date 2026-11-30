@@ -96,19 +96,21 @@ def create_provider(
     api_key: str | None = None,
     quota_recorder: Callable[[str, int], None] | None = None,
     raw_dir: Path | None = None,
+    credentials: Callable[[tuple[str, ...]], Any] | None = None,
 ) -> YouTubeProvider:
     """Create the YouTubeProvider selected by settings.provider.
 
-    live and recording use the official API with api_key (or OAuth, once wired); without
-    either, every read is refused with AUTH_REQUIRED before any request. recording also
-    writes raw responses to raw_dir (git-ignored tests/fixtures/_raw by default).
+    live and recording use the official API: public reads with api_key, user-scoped reads and
+    writes with credentials (the OAuth manager's credentials(scopes)). Without either, a call is
+    refused with AUTH_REQUIRED before any request. recording also writes raw responses to
+    raw_dir (git-ignored tests/fixtures/_raw by default).
     """
     if settings.provider == "fixture":
         f_dir = fixture_dir if fixture_dir is not None else DEFAULT_FIXTURE_DIR
         return FixtureYouTubeProvider(f_dir)
     if settings.provider in ("live", "recording"):
         transport = LiveTransport.from_settings(
-            settings, api_key=api_key, quota_recorder=quota_recorder
+            settings, api_key=api_key, credentials=credentials, quota_recorder=quota_recorder
         )
         if settings.provider == "live":
             return LiveYouTubeProvider(transport)
@@ -165,6 +167,9 @@ def build_runtime(
     conn = connect(settings.data_dir / "ytmcp.db")
     migrate(conn)
     ledger = QuotaLedger(conn, clk)
+    auth = (
+        oauth if oauth is not None else OAuthManager(TokenStore(conn, settings.data_dir, clk), clk)
+    )
     return Runtime(
         settings=settings,
         clock=clk,
@@ -181,10 +186,9 @@ def build_runtime(
             quota_recorder=lambda endpoint, units: ledger.record(
                 CURRENT_REQUEST.get() or LEDGER_REQUEST_ID, endpoint, units
             ),
+            credentials=auth.credentials,
         ),
-        oauth=oauth
-        if oauth is not None
-        else OAuthManager(TokenStore(conn, settings.data_dir, clk), clk),
+        oauth=auth,
         limiter=RateLimiter(clk, settings.limits.rate_limit_per_min),
     )
 
