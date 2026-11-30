@@ -126,3 +126,27 @@ def test_a_results_file_is_committed() -> None:
     files = sorted(RESULTS.glob("*.md"))
     assert files, "run scripts/run_skill_evals.py --write and commit the results file"
     assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2}\.md", f.name) for f in files)
+
+
+def test_regression_windows_eval_script_removes_its_temp_folders(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every scenario's temp folder, database included, is removed when main() returns.
+
+    On Windows a SQLite file that is still open cannot be deleted, so main() crashed in
+    TemporaryDirectory cleanup. CI runs this suite on Windows to catch it there.
+    """
+    import tempfile
+
+    made: list[Path] = []
+    real = tempfile.TemporaryDirectory
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        tmp = real(*args, **kwargs)
+        made.append(Path(tmp.name))
+        return tmp
+
+    monkeypatch.setattr(ev.tempfile, "TemporaryDirectory", recording)
+    assert ev.main(["--out-dir", str(tmp_path / "r")]) == 0
+    assert len(made) == len(NAMES)
+    assert all(not path.exists() for path in made)

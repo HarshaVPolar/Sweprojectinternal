@@ -10,6 +10,7 @@ Exit code 0 when every scenario passes, 1 otherwise. --write saves docs/test/ski
 
 import argparse
 import asyncio
+import gc
 import json
 import re
 import shutil
@@ -302,6 +303,10 @@ def main(argv: list[str] | None = None) -> int:
                 result = scenario(Path(tmp))
             except Exception as err:  # a crashing scenario is a failed scenario
                 result = ScenarioResult(name, False, f"error: {type(err).__name__}: {err}")
+            # The scenario's server is unreachable now, but reference cycles keep its SQLite
+            # connection open. Collect them before the folder is removed: Windows cannot
+            # delete a database file that is still open.
+            gc.collect()
         results.append(result)
         print(f"{'PASS' if result.passed else 'FAIL'} {name}: {result.notes}")
 

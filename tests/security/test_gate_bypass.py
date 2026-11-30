@@ -207,6 +207,8 @@ def test_only_gate_writes_approval_state() -> None:
     root = Path(__file__).resolve().parents[2] / "src" / "ytmcp"
     pattern = re.compile(r"approval_state\s*=\s*'(granted|denied|pending|none)'")
     writers = sorted(
-        str(p.relative_to(root)) for p in root.rglob("*.py") if pattern.search(p.read_text())
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*.py")
+        if pattern.search(p.read_text(encoding="utf-8"))
     )
     assert writers == ["services/confirmation_gate.py"]
