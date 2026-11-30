@@ -37,7 +37,7 @@ def register(mcp: Any, deps: ToolDeps) -> None:
             summary=summary,
             data=status.model_dump(mode="json"),
             quota=QuotaReport(spent=0, remaining=status.remaining, estimate=None),
-            notices=["Stub values until build item B16 (the real QuotaGuard)."],
+            notices=["The YouTube quota resets daily at midnight Pacific Time."],
             error=None,
         )
         return render_result(result)
