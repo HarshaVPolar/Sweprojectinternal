@@ -1,6 +1,7 @@
 """Unit tests for ytmcp.infra.oauth helpers."""
 
-import importlib
+import subprocess
+import sys
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -559,9 +560,13 @@ def test_refresher_realistic_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "invalid_client" not in msg_b
 
 
-def test_no_stdout_in_module(capsys: pytest.CaptureFixture[str]) -> None:
-    import ytmcp.infra.oauth
-
-    importlib.reload(ytmcp.infra.oauth)
-    captured = capsys.readouterr()
-    assert captured.out == ""
+def test_no_stdout_in_module() -> None:
+    # A fresh interpreter, not importlib.reload: reloading replaced AuthResult for every later
+    # test in the same process, which broke mutmut's repeated in-process pytest runs (H2).
+    done = subprocess.run(
+        [sys.executable, "-c", "import ytmcp.infra.oauth"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout == ""
