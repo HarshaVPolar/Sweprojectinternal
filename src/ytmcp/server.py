@@ -29,6 +29,7 @@ from ytmcp.providers.recording import RecordingProvider
 from ytmcp.services.confirmation_gate import ConfirmationGate, load_or_create_secret
 from ytmcp.services.playlist_service import PlaylistService
 from ytmcp.services.quota_guard import QuotaGuard
+from ytmcp.services.recommendation_service import RecommendationService
 from ytmcp.services.similarity_service import SimilarityService
 from ytmcp.tools import (
     ToolDeps,
@@ -37,6 +38,7 @@ from ytmcp.tools import (
     find_similar_videos,
     get_quota_status,
     propose_playlist,
+    recommend_videos,
     summarise_video,
 )
 
@@ -99,6 +101,7 @@ TOOL_REGISTRARS: tuple[Callable[[Any, ToolDeps], None], ...] = (
     find_similar_videos.register,
     summarise_video.register,
     find_similar_channels.register,
+    recommend_videos.register,
 )
 
 
@@ -187,6 +190,9 @@ def build_server(settings: Settings, clock: Clock | None = None) -> FastMCP:
         quota_status=lambda: stub_quota_status(settings, rt.clock),
         playlist_service=playlists,
         similarity_service=SimilarityService(rt.provider, rt.guard, rt.cache, rt.clock, settings),
+        recommendation_service=RecommendationService(
+            rt.provider, rt.guard, rt.cache, rt.clock, settings
+        ),
     )
     for registrar in TOOL_REGISTRARS:
         registrar(server, deps)
