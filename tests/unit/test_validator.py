@@ -461,3 +461,61 @@ def test_playlist_invalid_non_mapping() -> None:
     with pytest.raises(InvalidParameter) as exc_info:
         validate_playlist_request([1, 2, 3])  # type: ignore[arg-type]
     assert exc_info.value.code == ErrorCode.INVALID_PARAMETER
+
+
+# --- H2 mutation testing: cases the surviving mutants showed were untested ---------------
+
+_BASE = {"topic": "linear algebra", "total_duration": 7200, "max_video_duration": 1200}
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (
+            {"total_duration": 10},
+            "Parameter 'total_duration' is invalid: Input should be greater than or equal to 300",
+        ),
+        (
+            {"max_video_duration": 10},
+            "Parameter 'max_video_duration' is invalid: "
+            "Input should be greater than or equal to 60",
+        ),
+        (
+            {"title": "t" * 200},
+            "Parameter 'title' is invalid: String should have at most 150 characters",
+        ),
+        (
+            {"tolerance_pct": 99},
+            "Parameter 'tolerance_pct' is invalid: Input should be less than or equal to 50",
+        ),
+        ({"visibility": 5}, "Parameter 'visibility' is invalid: Must be a string"),
+    ],
+)
+def test_playlist_error_names_the_user_facing_parameter(
+    extra: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(InvalidParameter) as err:
+        validate_playlist_request({**_BASE, "language": "en", **extra})
+    assert str(err.value.message) == message
+
+
+def test_playlist_visibility_none_means_the_default() -> None:
+    req = validate_playlist_request({**_BASE, "language": "en", "visibility": None})
+    assert req.visibility == "private"
+
+
+def test_input_of_exactly_the_maximum_length_passes_the_length_check() -> None:
+    with pytest.raises(InvalidId) as err:
+        normalise_video_id("a" * MAX_INPUT_LEN)
+    assert "maximum length" not in err.value.message
+    with pytest.raises(InvalidId, match="maximum length"):
+        normalise_video_id("a" * (MAX_INPUT_LEN + 1))
+
+
+def test_a_blank_first_v_parameter_is_refused() -> None:
+    with pytest.raises(InvalidId, match="Missing or empty 'v'"):
+        normalise_video_id("https://www.youtube.com/watch?v=&v=dQw4w9WgXcQ")
+
+
+def test_shorts_id_may_start_and_end_with_x() -> None:
+    assert normalise_video_id("https://www.youtube.com/shorts/Xbcdefghi_X") == "Xbcdefghi_X"
