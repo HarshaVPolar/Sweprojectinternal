@@ -1,0 +1,75 @@
+# Test Report: H2, Mutation testing (in progress)
+
+Date: 2026-12-01. Branch: `main` (team choice for Step 0 hardening). Issue: #20 (stays open). Tool: mutmut 3.9.0 in `.github/workflows/mutation.yml` (Ubuntu, Python 3.11; mutmut does not run on Windows).
+
+## 1. Result so far
+
+**Mutation testing works for the first time, and the tests now kill 111 more mutants than before.** Issue #20 asks for B11, B12, B14, B16, B22 and the input validator to be run, with every surviving mutant killed or justified. All six are now covered. The small modules are done. The solver, validator, confirmation gate and approval page still have survivors to triage (section 5).
+
+| Run | Scope | Mutants | Killed | Survived | Timed out |
+|---|---|---|---|---|---|
+| Before 2026-12-01 | `domain/`, `quota_guard.py` | 0 tested | | | |
+| 46530711623 (`0f74d3b`) | same | 2,273 | 1,865 (82.1%) | 403 | 5 |
+| 46532064505 (`d255b95`) | + quota ledger, gate, approval page | 3,717 | 2,824 (76.0%) | 879 | 14 |
+| 46538313401 (`b09c377`) | same | 3,717 | 2,935 (79.0%) | 772 | 10 |
+
+Timed-out mutants count as detected (the mutant made a test hang).
+
+## 2. Why no mutant had ever been tested
+
+Three defects, each fixed with a test or a CI change:
+
+| Defect | Effect | Fix |
+|---|---|---|
+| `also_copy` named `services/__init__.py` but not the other services, and left out `resources/`, `requirements.lock`, `.github/` | mutmut's sandbox could not import `ytmcp.services.confirmation_gate`; the baseline test run failed before any mutant ran | copy list fixed; `tests/unit/test_mutation_config.py` checks every source module and every file the selected tests read (`4b11c19`) |
+| `mutation.yml` ran `mutmut run` with `continue-on-error: true` | the workflow reported success although nothing was tested | the run step now fails visibly (`4b11c19`) |
+| `test_no_stdout_in_module` reloaded `ytmcp.infra.oauth` | mutmut runs pytest several times in one process; after the reload `AuthResult` was a different class and `test_authoriser_arguments` failed, stopping the run | the test imports the module in a fresh interpreter (`0f74d3b`) |
+
+While checking the test selection for other leaks, a Windows-only flaky failure in the approval-page security tests was found and fixed (#67, `4cadcb4`).
+
+## 3. Tests added (each checked by applying its mutants by hand)
+
+| Commit | Module (item) | What was untested |
+|---|---|---|
+| `e9a50fb` | TF-IDF (B14) | repeated tokens, custom weights on a non-empty corpus, a single weight-1 token, idf of a one-document corpus, idf of a term not in the corpus |
+| `e9a50fb` | Quota ledger and guard (B16) | `spent_for` with a non-string id, the exhausted marker's timestamp, the reserve rounded down |
+| `e9a50fb` | Solver (B12) | smallest valid inputs; per-channel cap counting; **relevance over length inside the window (the whole DP search could be replaced by `None` unnoticed)**; the top of the window; the longest set below it; greedy recovering a set hidden by unit rounding |
+| `4ba378a` | Input validator | **error messages naming the user-facing parameter**; `visibility: None`; input of exactly the maximum length; a blank first `v=`; Shorts IDs starting or ending with `X` |
+| `3ecce59` | Confirmation gate (B22) | gate key in a new nested folder and in the "another process wrote it first" branch; **the expiry instant itself** (tests used 901 s, not 900 s); asking again after a decision |
+| `b09c377` | Approval page (B22) | **a refused GET (wrong Host or nonce) must not be followed by the page and its CSRF value**; malformed requests (no or non-numeric Content-Length, empty body, exactly 4 KiB, invalid UTF-8, no decision); a failing decide callback; a slow client |
+
+The approval-page case is the most important. Mutants that made `_checked` return `True` after refusing would send the 403 and then the full page with its CSRF value to a DNS-rebinding request. The existing tests used `http.client`, which reads only the first response, so they could not see it. The code was correct; the test now proves it.
+
+## 4. Survivors judged equivalent (no test can tell them apart)
+
+| Kind | Count now | Why |
+|---|---|---|
+| Error message wording only (`raise X("...")` -> `X(None)`, `"XX...XX"`) | 243 | Tests check error codes and types, which are the contract; the wording is not. Messages that name a user-facing parameter are now pinned (validator) |
+| Letter case of literals, mostly SQL (`INSERT` -> `insert`) | about 170 | SQLite keywords and identifiers ignore case |
+| `_items_hash` JSON options (`sort_keys`, `separators`, `ensure_ascii`) | 8 | The hash is only compared with one computed by the same function, so any consistent format gives the same answer |
+| Cosine: empty-vector shortcut and choosing the smaller vector | 4 | cosine is symmetric; an empty vector gives 0.0 either way |
+| TF-IDF `tf = count * total`, `/ 1` -> `* 1` | 2 | vectors are L2-normalised, so a common factor cancels |
+| Ledger `if row` / `else 1` on aggregate queries | 4 | `SELECT SUM(...)` always returns one row |
+| Solver: tie-breaking duplicate candidates, `count >= cap` in the drop loop, `round(..., 10)`, `solve` with an empty selection and `lo = 0` | about 6 | identical candidates; a channel at the cap drops nothing; `SolveSpec` caps tolerance at 50 %, so `lo` is at least 1 |
+| Validator `max_video_duration_s` branch | 1 | the fallback branch maps to the same name |
+| `verify_and_consume` `or` -> `and` | 1 | the final `UPDATE ... WHERE approval_state = 'granted'` still refuses a pending or denied approval (defence in depth) |
+| `decide` `rowcount != 1` return | 1 | reachable only from a second process; `_decide_lock` serialises one process |
+| Approval page `close_connection`, `Content-Length: None` | 4 | HTTP/1.0 closes every connection; clients read to close |
+
+Observation, not a defect: the solver counts durations in 10 s units rounded half up (build contract), so a set whose exact total fits the top of the window can exceed it in units (2 x 525 s = 106 units > 105). The greedy pass in exact seconds recovers it; a test now pins that.
+
+## 5. Still to triage (logic survivors, run 46538313401)
+
+| Module | In #20 scope | Logic survivors |
+|---|---|---|
+| `services/confirmation_gate.py` | B22 | 54 (elicitation handling 14, `load_proposal` 10, summary text, constructor checks) |
+| `infra/approval_server.py` | B22 | 50 (`start` 16, page shutdown and retire, drain loop details) |
+| `domain/constraint_solver.py` | B12 | 28 (mostly the closest-shortfall search, where the greedy alternative masks DP mutants) |
+| `domain/tfidf.py`, `quota_ledger.py`, validator | B14, B16 | 14 (several of the equivalent kinds above) |
+| sanitiser, taste profile, stats, ranker, difficulty | no | 103 |
+
+The full list with diffs is in the `mutmut-results` artifact of each run (`mutmut-survivors.txt`).
+
+## 6. Proposal for the team
+
+Accept the two large equivalent classes (message wording, letter case) as justified in bulk, as above, rather than one by one. Then finish the B22 and B12 logic survivors, and decide whether the five domain modules outside #20 are in scope for v1.0.0.
