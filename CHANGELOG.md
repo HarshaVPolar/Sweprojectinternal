@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+- Dependency checks (H4): the CI test job installs from `requirements.lock`; the audit job now fails the build on a known vulnerability, a licence outside the allow-list or a medium bandit finding; a manual `lock` workflow regenerates the lock; triage in reports/H4-test-report.md.
 - Purge command `scripts/purge_cache.py` (all cached data and proposals, `--expired-only`, `--tokens`), privacy notice and YouTube API Services attribution in docs/user/guide.md and the README (H3).
 - Repository structure, tooling and CI skeleton (Stage 0).
 - SRS v1.0 and SRS Addendum 1 (approval gate, PARTIALLY_CREATED state, error codes, resolutions of the open items).
