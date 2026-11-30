@@ -18,6 +18,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOOPBACK_HOST = "127.0.0.1"
 MAX_BODY_BYTES = 4096
+# A refused request's unread body is read and dropped before the reply, up to this many bytes and
+# for at most this long: closing with unread data resets the socket and can lose the reply (#67).
+DRAIN_LIMIT_BYTES = 65536
+DRAIN_TIMEOUT_S = 2.0
 _DECISIONS = ("approve", "decline")
 
 Decide = Callable[[str, str, str], bool]
@@ -101,13 +105,31 @@ class _Handler(BaseHTTPRequestHandler):
     def _origin(self) -> str:
         return f"{LOOPBACK_HOST}:{self.server.page.port}"
 
+    def _discard_body(self) -> None:
+        """Read and drop the unread request body, bounded, so the refusal reaches the client."""
+        try:
+            remaining = min(max(int(self.headers.get("Content-Length", "0")), 0), DRAIN_LIMIT_BYTES)
+        except ValueError:
+            return
+        self.connection.settimeout(DRAIN_TIMEOUT_S)
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 8192))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
     def _checked(self) -> bool:
         """Host check (DNS rebinding) first, then the path nonce."""
         if self.headers.get("Host") != self._origin():
+            self._discard_body()
             self._send(403, "<p>Forbidden.</p>")
             return False
         expected = f"/{self.server.page.nonce}".encode()
         if not hmac.compare_digest(self.path.encode(), expected):
+            self._discard_body()
             self._send(404, "<p>Not found.</p>")
             return False
         return True
@@ -124,6 +146,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _read_form(self) -> dict[str, list[str]] | None:
         """Return the parsed form, or None after answering 403 or 413."""
         if self.headers.get("Origin") != f"http://{self._origin()}":
+            self._discard_body()
             self._send(403, "<p>Forbidden.</p>")
             return None
         try:
@@ -132,6 +155,7 @@ class _Handler(BaseHTTPRequestHandler):
             length = -1
         if length < 0 or length > MAX_BODY_BYTES:
             self.close_connection = True
+            self._discard_body()
             self._send(413, "<p>Request too large.</p>")
             return None
         form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
