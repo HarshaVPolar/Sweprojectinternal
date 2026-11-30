@@ -1,0 +1,34 @@
+# Test Report: live OAuth wiring fix
+
+Date: 2026-12-01. Branch: `fix/live-oauth-wiring`. Commits: `8ad10ea` (regression tests, reviewed and approved), `8b2a1a5` (fix).
+
+## 1. Defect
+
+`server.build_runtime` built the live provider with only `YT_API_KEY` and never passed the OAuth manager. Every user-scoped call (likes, subscriptions, playlists, `mine=true`, playlist writes) answered AUTH_REQUIRED in live mode even for an authorised user, so `recommend_videos`, `analyse_engagement`, `propose_playlist` and `confirm_playlist` could not run live.
+
+## 2. Fix
+
+`build_runtime` now creates the OAuth manager first and passes its `credentials(scopes)` to `create_provider`, which hands it to `LiveTransport.from_settings`. No other file changed. The transport's existing rules decide which auth to use: user reads ask for `youtube.readonly`, writes for `youtube`, public reads prefer the API key.
+
+## 3. Result
+
+| Check | Result |
+|---|---|
+| Regression tests before the fix | 4 failed with AUTH_REQUIRED (as the defect predicts); 1 passed by design |
+| `tests/negative/test_live_oauth_wiring.py` after the fix | 5 passed |
+| `make lint` | Pass |
+| Full suite `pytest -m "not live"` | 1,240 passed, 1 deselected, 0 failed |
+
+| Test | Evidence |
+|---|---|
+| User reads use the token | likes, subscriptions and my_channel send `Bearer <token>` and no key; only the read scope is requested |
+| Writes ask for the write scope | create_playlist sends the token after requesting `youtube` |
+| Public reads keep the API key | with both available, videos.list uses `?key=` and no bearer; likes use the bearer |
+| A tool works end to end | `analyse_engagement` succeeds live (mocked HTTP) and the token appears nowhere in its output |
+| No authorisation stays refused | real OAuth manager, no stored token, no client ID: AUTH_REQUIRED and zero requests |
+
+## 4. Gaps
+
+- Not yet tried with a real Google account: the consent flow, keyring storage and refresh have only been exercised by their own unit tests and the mocks above. That is the first step of S4-2.
+- The first user-scoped live call opens the browser for consent from inside a tool call; the AI client waits until the user finishes. This is the ADR-005 desktop flow, but it has not been timed against client timeouts.
+- No GitHub issue was filed (the repository is public), so the test file is not named `test_regression_issue_NN`.

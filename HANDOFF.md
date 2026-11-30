@@ -35,7 +35,7 @@ The plan has five stages (`brain/projects/schedule.md`):
 Concretely, on `main` today:
 
 - All 33 build items **B01 to B33** are implemented. Each finished item from B22 onwards has a test report in `reports/Bxx-test-report.md`.
-- **1,235 tests** pass (`pytest -m "not live"`), coverage about **94%** of `src/ytmcp`.
+- **1,240 tests** pass (`pytest -m "not live"`), coverage about **94%** of `src/ytmcp`.
 - CI (GitHub Actions, `.github/workflows/ci.yml`) has 8 jobs and all pass on `main`: lint, test, test-os (Windows and macOS), secrets, skills-validate, brain-validate, audit.
 - The server exposes **9 tools, 4 resources**, and the repo has **5 Agent Skills** (section 6).
 - Skill evals for `video-to-playlist` ran on 2026-11-30: 4 of 4 scenarios pass on the server side (`docs/test/skill-evals/2026-11-30.md`).
@@ -86,7 +86,7 @@ read -s "YT_API_KEY?Paste key: " && export YT_API_KEY     # zsh; in bash: read -
 python scripts/local_check.py --live --skip-tests          # costs 1 quota unit
 ```
 
-With only an API key, the public tools work live (similar videos, summary, similar channels). The tools that need the user's own account, including the playlist workflow, do **not** work live yet; see section 10, gap 1.
+With only an API key, the public tools work live (similar videos, summary, similar channels). The tools that need the user's own account (recommendations, engagement, the playlist workflow) also need user authorisation: set `YT_CLIENT_ID` and `YT_CLIENT_SECRET` (the team's OAuth Desktop-app client, from the password manager) in the environment that starts the server. The first such call opens the browser for Google sign-in; the refresh token is then kept in the OS keyring (or the encrypted file, with `YTMCP_TOKEN_PASSPHRASE`). This path has unit and system tests with a mocked API but has **not yet been tried with a real Google account** (section 10, gap 1).
 
 ## 4. How the code is organised
 
@@ -182,7 +182,7 @@ All defaults are in `config/default.toml`. Override any key with an environment 
 | `YTMCP_DATA_DIR` | Where the database and keys live (default `~/.local/share/ytmcp`). Use a temporary folder in tests. |
 | `YTMCP_APPROVAL__MODE` | `auto` (default: elicitation if the client supports it, otherwise the loopback page), `elicitation`, `oob` |
 | `YT_API_KEY` | API key for public reads in live mode. Set it in your own terminal only. |
-| `YT_CLIENT_ID`, `YT_CLIENT_SECRET` | OAuth Desktop-app client for user authorisation (see gap 1) |
+| `YT_CLIENT_ID`, `YT_CLIENT_SECRET` | OAuth Desktop-app client; needed for any tool that reads the user's account or writes a playlist |
 | `YTMCP_TOKEN_PASSPHRASE` | Passphrase for the encrypted token file when no OS keyring is available |
 | `BROWSER=true` | In tests: stop the loopback approval page from opening a real browser |
 
@@ -228,14 +228,14 @@ To add a tool: write its service method (plan, check, execute), add the tool fil
 
 ## 10. Known gaps and blockers (read before planning Stage 4)
 
-1. **User authorisation is not connected to the live provider.** `infra/oauth.py` (OAuthManager, consent with PKCE, refresh) and `infra/token_store.py` exist and are tested, and `get_auth_status` reads them. But `server.build_runtime` gives the live provider only `YT_API_KEY`, never OAuth credentials. So in live mode, everything that reads the user's account returns `AUTH_REQUIRED`: `recommend_videos`, `analyse_engagement`, `propose_playlist` (it checks the account has a channel) and `confirm_playlist`. The whole video-to-playlist workflow therefore cannot run live yet. Everything works on fixtures. **This blocks S4-2 (live checks with demo accounts) and any live demo of those tools.** Fixing it means passing `rt.oauth.credentials(scopes)` to `LiveTransport.from_settings(..., credentials=...)` and starting consent when a user-scoped call needs it, with tests first (it is a defect: give it an issue and a regression test).
+1. **Live user authorisation: fixed but not yet tried for real.** Until 2026-12-01 the live provider got only `YT_API_KEY`, so every user-scoped call answered `AUTH_REQUIRED` live. The fix (branch `fix/live-oauth-wiring`, commit `8b2a1a5`) builds the OAuth manager first in `server.build_runtime` and passes its `credentials(scopes)` to the live provider: user reads ask for `youtube.readonly`, playlist writes for `youtube`, public reads still use the API key. Regression tests: `tests/negative/test_live_oauth_wiring.py`. **Still to do:** run the real consent flow once with a test-user Google account (that is the first part of S4-2), and confirm the token lands in the keyring and survives a server restart.
 2. **Stage 3 is not formally closed.** There is no `review-stage-3` note in `brain/projects/` and no `stage-3` tag. The hardening issues **H1 to H6** (#19 to #24) are still open and nothing was done on them:
    - H1 benchmarks (performance targets in the issue) are not measured.
    - H2 mutation testing has never been run (`make mutate`, `mutation.yml`).
    - H3 `scripts/purge_cache.py` is a placeholder; there is no privacy notice.
    - H4 `requirements.lock` exists but has not been re-checked; no licence report.
    - H5 `docs/user/` is empty (no user guide); `make docs` is not implemented; `README.md` still says "Stage 0"; `CHANGELOG.md` stops at Stage 2.
-   - H6 defect burn-down (gap 1 is a defect).
+   - H6 defect burn-down (gap 1 was the known defect and is fixed; file any new ones as issues with a regression test).
 3. **GitHub issues are out of date.** All 60 issues are open, including B01 to B33 and the Stage 2 tasks that are done. Close the finished ones (link the commit or report) so the board shows the real state.
 4. **Process debt from Stage 3.** Most Stage 3 items were pushed straight to `main` without pull requests, reviews or Explain-backs. Member B's items (B23, B26, B27, B32) and Member C's items (B28, B29, B30, B33) were implemented on Member A's account. Before S4-6 (each member explains a random merged change without AI help), B and C should review and be able to explain those items; the test reports in `reports/` are the place to start.
 5. **Skill evals: client half not run.** The server-side half passed. Each eval file in `skills/video-to-playlist/evals/` has a "Claude Desktop (human-judged)" row marked "not yet run": a person must run each scenario in a real client and fill it in.
@@ -253,7 +253,7 @@ To add a tool: write its service method (plan, check, execute), add the tool fil
 Stage 4 is **Review**: exit when the **demo is done and `v1.0.0` is tagged**. Recommended order:
 
 **Step 0. Close Stage 3** (otherwise Stage 4 starts on a moving base)
-- Fix gap 1 (OAuth in the live path) as a defect with a regression test.
+- Try the gap 1 fix with a real test-user account (sign in once, call `analyse_engagement` live).
 - Do H1 to H6 (#19 to #24), or agree as a team which are cut and record why.
 - Run `make test`, CI, and `python scripts/run_skill_evals.py --write`; write `brain/projects/review-stage-3.md` (same shape as `review-stage-2.md`); tag `stage-3`; close the finished issues.
 
@@ -262,14 +262,14 @@ Stage 4 is **Review**: exit when the **demo is done and `v1.0.0` is tagged**. Re
 | Issue | Task | What "done" means | Depends on |
 |---|---|---|---|
 | S4-1 (#25) | Feature freeze | From now on only fixes with regression tests are merged | Step 0 |
-| S4-2 (#26) | Re-authorise demo accounts, live checks | All demo accounts re-authorised (7-day tokens: do it the day before the demo); a live user check run once (add the `make live-user` target it names); Cloud Console quota page checked; the demo account has a YouTube channel | Gap 1 fixed |
+| S4-2 (#26) | Re-authorise demo accounts, live checks | All demo accounts re-authorised (7-day tokens: do it the day before the demo); a live user check run once (add the `make live-user` target it names); Cloud Console quota page checked; the demo account has a YouTube channel | Gap 1 fix tried with a real account |
 | S4-3 (#27) | Finalise documentation | User guide, developer docs, ADRs, design docs, test docs and CHANGELOG final; README current | H5 |
 | S4-4 (#28) | Fixture demo mode, two clients | The full demo runs with `YTMCP_PROVIDER=fixture` (no network needed, a safe fallback); two MCP clients configured (for example Claude Desktop and one other) | none |
 | S4-5 (#29) | Demo rehearsals | Two timed rehearsals of a written demo script; every segment has a speaker | S4-4 |
 | S4-6 (#30) | Comprehension drill | Each member explains a random merged change, a skill and a brain note without AI help | gap 4 |
 | S4-7 (#31) | Release PR, tag v1.0.0 | Version 1.0.0 in `pyproject.toml`, CHANGELOG and traceability matrix complete, tag `v1.0.0` (the release workflow `release.yml` does not exist yet) | everything above |
 
-**Demo tips.** Rehearse on fixtures first (no quota, no tokens). A live playlist demo is only possible after gap 1 is fixed. For the live part, check `get_quota_status` first: the full video-to-playlist flow needs about 760 units, and searches are 100 each. Never show a token, API key or the approval page URL on screen. Keep the demo playlist private.
+**Demo tips.** Rehearse on fixtures first (no quota, no tokens). Before a live playlist demo, sign in with the demo account the day before (tokens expire after 7 days in Testing mode). For the live part, check `get_quota_status` first: the full video-to-playlist flow needs about 760 units, and searches are 100 each. Never show a token, API key or the approval page URL on screen. Keep the demo playlist private.
 
 ## 12. Glossary
 
