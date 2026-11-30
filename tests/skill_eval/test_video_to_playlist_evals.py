@@ -128,7 +128,7 @@ def test_a_results_file_is_committed() -> None:
     assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2}\.md", f.name) for f in files)
 
 
-def test_regression_windows_eval_script_removes_its_temp_folders(
+def test_regression_issue_65_eval_script_removes_its_temp_folders(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Every scenario's temp folder, database included, is removed when main() returns.

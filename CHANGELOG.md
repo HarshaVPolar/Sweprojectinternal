@@ -21,4 +21,4 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Fixed
 
-- Windows: the skill-eval script crashed when removing its temp folders, and the gate-bypass test compared Windows paths; CI on Windows and macOS now runs the full suite (H6).
+- Windows: the skill-eval script crashed when removing its temp folders, and the gate-bypass test compared Windows paths; CI on Windows and macOS now runs the full suite (H6, #65).
