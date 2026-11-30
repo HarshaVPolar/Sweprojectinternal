@@ -21,4 +21,4 @@ Seeded from SRS Appendix E and maintained alongside implementation. Columns are 
 | SK-1 to SK-8, TQ-7 | skills/video-to-playlist, evals/, scripts/run_skill_evals.py | B31, B33 | | | skill evals (four scenarios, server side automated; client side human-judged) | video-to-playlist | [[agent-skills-format]] |
 | SK-9 to SK-12 | scripts/local_check.py | B32 | | | skill eval | local-check | [[local-check-design]] * |
 | SK-13 to SK-16 | brain/ vault and skills | Stage 1 | | | CI brain-note validation | brain-ingest, brain-refine, brain-query | [[para-method]] *, [[second-brain-schema]] * |
-| NFR-PERF-1 to NFR-PERF-6, NFR-MNT-2, NFR-POR-1 | benchmarks and CI | B18, H1 | | | benchmarks; 3-OS matrix; coverage gates | - | [[sqlite-wal]] |
+| NFR-PERF-1 to NFR-PERF-6, NFR-MNT-2, NFR-POR-1 | scripts/run_benchmarks.py, LimitedServer handler lock, CI | B18, H1 | #19, #66 | | benchmark NFR-PERF-1 to 4 (tests/benchmark, docs/test/benchmarks); negative regression #66 (concurrent calls); 3-OS matrix; coverage gates | - | [[sqlite-wal]] |

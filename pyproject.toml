@@ -45,6 +45,7 @@ markers = [
   "system: end-to-end tests through the MCP interface",
   "negative: negative tests",
   "security: security tests",
+  "benchmark: NFR-PERF timing and memory benchmarks (H1)",
   "live: tests that call the live YouTube API (never run in pull-request CI)",
 ]
 
