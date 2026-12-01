@@ -50,6 +50,8 @@ Stages 0 to 2:
 
 - Live mode: the live provider received only the API key, so every call needing the user's account answered AUTH_REQUIRED; it now uses the OAuth credentials (fix report in reports/).
 - Overlapping tool or resource calls shared the SQLite connection across worker threads and failed; handlers now run one at a time under a lock (#66).
+- The approval page refused every approval made in a real browser: its `Referrer-Policy: no-referrer` made browsers send `Origin: null`, which the Origin check rejects (#68).
+- Sanitising untrusted text twice could reorder combining marks; the sanitiser now repeats its steps until the text is stable (#69).
 - Windows: the approval page could lose a refusal because it closed the connection without reading the request body (#67).
 - Windows: the skill-eval script crashed when removing its temp folders, and the gate-bypass test compared Windows paths; CI on Windows and macOS now runs the full suite (H6, #65).
 - Mutation testing (H2): mutmut's sandbox lacked services/, resources/ and files the tests read, so no mutant was ever tested while the workflow reported success; the copy list is fixed and checked by a test, and a failed run now fails the workflow.

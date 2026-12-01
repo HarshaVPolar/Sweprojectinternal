@@ -58,6 +58,8 @@ Every defect gets a GitHub issue (where possible) and a regression test named af
 | #65 | 2026-12-01, full suite on Windows | The skill-eval script deleted its temporary folder while its database was open (crash on Windows); a test compared Windows paths | `fe8f9ec`; CI now runs the full suite on Windows and macOS | `test_regression_issue_65_*` |
 | #66 | 2026-12-01, benchmark H1 | Overlapping tool calls used the one SQLite connection from several threads and failed | `eded681`: one lock around every tool and resource handler | `tests/negative/test_regression_issue_66.py` |
 | #67 | 2026-12-01, mutation testing H2 | The approval page closed the connection without reading a refused request's body, so on Windows the refusal could be lost | `4cadcb4` | `tests/security/test_regression_issue_67.py` |
+| #68 | 2026-12-01, Claude Desktop fixture run | The approval page sent `Referrer-Policy: no-referrer`, so browsers sent `Origin: null` on its form and the page refused every real approval (403) | the policy is `same-origin` | `tests/security/test_regression_issue_68.py`, confirmed in a real browser |
+| #69 | 2026-12-01, Hypothesis fuzzing | `sanitise_text` was not idempotent when a removed control character or tag left two combining marks out of order | repeat the steps until the text is stable | `tests/security/test_regression_issue_69.py` |
 
 Defects in the test setup rather than the product (found in H2): mutmut's sandbox lacked modules and files, the mutation workflow reported success when nothing was tested, and one test reloaded a module for every later test. All fixed; see `reports/H2-test-report.md` section 2.
 
