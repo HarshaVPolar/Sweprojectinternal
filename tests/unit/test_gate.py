@@ -1317,3 +1317,59 @@ def test_asking_again_after_a_decision_returns_it_without_a_new_page(
     starts = len(page.starts)
     assert asyncio.run(g.request_approval(load_proposal(conn, pid), FakeCtx())) == answer
     assert len(page.starts) == starts
+
+
+def test_load_proposal_keeps_item_and_proposal_fields(
+    gate_env: GateEnv, make_proposal_row: Callable[..., str]
+) -> None:
+    _, conn, clock, _, _ = gate_env
+    pid = make_proposal_row(conn, clock, video_ids=("vid00000001",))
+    p = load_proposal(conn, pid)
+    assert p is not None
+    assert [(it.duration_s, it.score) for it in p.items] == [(600, 0.5)]
+    assert p.feasible is True
+    assert p.expires_at == clock.now() + timedelta(seconds=900)
+
+
+def test_constructor_accepts_the_smallest_valid_secret_and_ttl(gate_env: GateEnv) -> None:
+    gate, _, _, _, _ = gate_env
+    assert gate(secret=b"k" * 16) is not None
+    assert gate(ttl_minutes=1) is not None
+    with pytest.raises(ValueError):
+        gate(secret=b"k" * 15)
+    with pytest.raises(ValueError):
+        gate(ttl_minutes=0)
+
+
+def test_expiry_reached_exactly_during_elicitation(
+    gate_env: GateEnv, make_proposal_row: Callable[..., str]
+) -> None:
+    gate, conn, clock, _, _ = gate_env
+    g = gate(mode="elicitation")
+    pid = make_proposal_row(conn, clock)
+    ctx = FakeCtx(answers=("accept",), on_elicit=lambda _msg: clock.advance(900))
+    with pytest.raises(ProposalInvalid, match="expired"):
+        asyncio.run(g.request_approval(load_proposal(conn, pid), ctx))
+    assert row(conn, pid)["approval_state"] == "none"
+
+
+def test_elicitation_after_a_pending_page_replaces_the_page_approval(
+    gate_env: GateEnv, make_proposal_row: Callable[..., str]
+) -> None:
+    # An out-of-band page was started (pending); then the client answers by elicitation.
+    # The page's pending approval is withdrawn first, so the elicitation answer is recorded
+    # and the old page value can no longer decide.
+    gate, conn, clock, _, _ = gate_env
+    page = FakePage()
+    pid = make_proposal_row(conn, clock)
+    assert (
+        asyncio.run(
+            gate(mode="oob", page=page).request_approval(load_proposal(conn, pid), FakeCtx())
+        )
+        == "pending"
+    )
+    old_value = page.starts[-1][2]
+    g = gate(mode="elicitation")
+    assert asyncio.run(g.request_approval(load_proposal(conn, pid), FakeCtx())) == "granted"
+    assert row(conn, pid)["approval_state"] == "granted"
+    assert g.decide(pid, "decline", old_value) is False
