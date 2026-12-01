@@ -93,5 +93,5 @@ Not killed, masked by the greedy alternative: the closest-shortfall search's rel
 | Date | Decision | By |
 |---|---|---|
 | 2026-12-01 | The two large equivalent classes, error-message wording only and letter case of literals (mostly SQL), are accepted as justified in bulk, with the reasons in section 4, instead of one by one. A wording mutant on a message that names a user-facing parameter is not covered: those messages are pinned by tests. | HarshaVPolar |
-
-Open: whether the 10 masked solver tie-break mutants are accepted, and whether the five domain modules outside #20 (sanitiser, taste profile, stats, ranker, difficulty) are in scope for v1.0.0.
+| 2026-12-01 | The 10 solver tie-break mutants masked by the greedy alternative (section 5) are accepted as justified. | HarshaVPolar |
+| 2026-12-01 | The five domain modules outside #20 (sanitiser, taste profile, stats, ranker, difficulty) are out of scope for v1.0.0; their 103 logic survivors stay untriaged. #20 is closed. | HarshaVPolar |
