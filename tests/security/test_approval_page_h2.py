@@ -6,6 +6,7 @@ answer instead of a crashed handler, and a slow client must not hold the page.
 """
 
 import socket
+import threading
 import time
 import urllib.parse
 from collections.abc import Generator
@@ -170,3 +171,70 @@ def test_a_client_that_sends_less_than_it_declared_does_not_hold_the_page(page: 
     assert status_of(reply) == 403
     assert elapsed < DRAIN_TIMEOUT_S + 5
     assert rec.calls == []
+
+
+# --- after a decision ----------------------------------------------------------------------
+
+
+def test_a_refusal_without_a_body_is_answered_at_once(page: Page) -> None:
+    _, _, url = page
+    start = time.monotonic()
+    reply = raw(url, "GET {path} HTTP/1.1\r\nHost: evil.example\r\n\r\n")
+    assert status_of(reply) == 403
+    assert time.monotonic() - start < DRAIN_TIMEOUT_S / 2
+
+
+def test_a_decision_retires_the_page(page: Page) -> None:
+    srv, rec, url = page
+    token = csrf_of(request(url)[1])
+    assert request(url, "POST", form={"csrf": token, "decision": "approve"})[0] == 200
+    assert srv.is_active("p-h2") is False
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            srv.bound_address("p-h2")
+        except KeyError:
+            break
+        time.sleep(0.02)
+    else:
+        pytest.fail("the decided page was never retired")
+    with pytest.raises(OSError):
+        request(url)
+    assert [c[1] for c in rec.calls] == ["approve"]
+
+
+def test_requests_while_a_decision_is_being_recorded_get_409() -> None:
+    # The page marks itself decided before calling decide, so a second POST (or a GET) that
+    # arrives while the first decision is still being recorded is refused with 409.
+    entered, release = threading.Event(), threading.Event()
+    calls: list[str] = []
+
+    def slow_decide(proposal_id: str, decision: str, value: str) -> bool:
+        calls.append(decision)
+        entered.set()
+        release.wait(timeout=10)
+        return True
+
+    srv = LoopbackApprovalServer(open_browser=lambda url: None)
+    try:
+        url = srv.start("p-h2c", "summary", "v" * 32, slow_decide)
+        token = csrf_of(request(url)[1])
+        first: list[int] = []
+        worker = threading.Thread(
+            target=lambda: first.append(
+                request(url, "POST", form={"csrf": token, "decision": "approve"})[0]
+            )
+        )
+        worker.start()
+        assert entered.wait(timeout=10)
+        second = request(url, "POST", form={"csrf": token, "decision": "decline"})
+        get = request(url)
+        release.set()
+        worker.join(timeout=10)
+    finally:
+        release.set()
+        srv.close()
+    assert second[0] == 409 and "already" in second[1]
+    assert get[0] == 409 and "already" in get[1]
+    assert first == [200]
+    assert calls == ["approve"]

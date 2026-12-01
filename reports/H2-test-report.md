@@ -37,6 +37,7 @@ While checking the test selection for other leaks, a Windows-only flaky failure 
 | `4ba378a` | Input validator | **error messages naming the user-facing parameter**; `visibility: None`; input of exactly the maximum length; a blank first `v=`; Shorts IDs starting or ending with `X` |
 | `3ecce59` | Confirmation gate (B22) | gate key in a new nested folder and in the "another process wrote it first" branch; **the expiry instant itself** (tests used 901 s, not 900 s); asking again after a decision |
 | after `a31a56d` | Confirmation gate (B22) | `load_proposal` fields read back; smallest valid secret and TTL; expiry reached exactly during elicitation; elicitation after a pending page withdraws the page approval |
+| 2026-12-01 | Approval page (B22) | a decision retires the page (stops listening, removed); requests while a decision is being recorded get 409; a refusal without a body is answered at once, not after the drain timeout |
 | `b09c377` | Approval page (B22) | **a refused GET (wrong Host or nonce) must not be followed by the page and its CSRF value**; malformed requests (no or non-numeric Content-Length, empty body, exactly 4 KiB, invalid UTF-8, no decision); a failing decide callback; a slow client |
 
 The approval-page case is the most important. Mutants that made `_checked` return `True` after refusing would send the 403 and then the full page with its CSRF value to a DNS-rebinding request. The existing tests used `http.client`, which reads only the first response, so they could not see it. The code was correct; the test now proves it.
@@ -58,6 +59,9 @@ The approval-page case is the most important. Mutants that made `_checked` retur
 | `request_approval` early return for granted or denied | 1 | both the page and the elicitation handler check the same states again and give the same answer |
 | `_digest` arguments on the elicitation path | 3 | there the stored hash is only checked for presence, never compared |
 | Default `ttl_minutes` | 1 | the server always passes it from `config/default.toml` |
+| Approval page thread options (`daemon`, `poll_interval`, `join` timeout and conditions in shutdown) | about 15 | `daemon` only matters at interpreter exit; `httpd.shutdown()` already waits for the serving loop, so the join adds nothing observable |
+| Approval page `decided = None` at start, `ok = None`, `length = -2` | 3 | falsy like `False`; both negative |
+| Drain loop details (`chunk = None`, `if chunk`, `> 1`, `8193`, `return`) | 6 | each drains a little less, which can only bring back the connection-reset race of #67; the #67 regression test catches that race only some of the time, so these cannot be killed reliably |
 | Approval page `close_connection`, `Content-Length: None` | 4 | HTTP/1.0 closes every connection; clients read to close |
 
 Observation, not a defect: the solver counts durations in 10 s units rounded half up (build contract), so a set whose exact total fits the top of the window can exceed it in units (2 x 525 s = 106 units > 105). The greedy pass in exact seconds recovers it; a test now pins that.
@@ -74,6 +78,10 @@ Observation, not a defect: the solver counts durations in 10 s units rounded hal
 
 The full list with diffs is in the `mutmut-results` artifact of each run (`mutmut-survivors.txt`).
 
-## 6. Proposal for the team
+## 6. Decisions
 
-Accept the two large equivalent classes (message wording, letter case) as justified in bulk, as above, rather than one by one. Then finish the B22 and B12 logic survivors, and decide whether the five domain modules outside #20 are in scope for v1.0.0.
+| Date | Decision | By |
+|---|---|---|
+| 2026-12-01 | The two large equivalent classes, error-message wording only and letter case of literals (mostly SQL), are accepted as justified in bulk, with the reasons in section 4, instead of one by one. A wording mutant on a message that names a user-facing parameter is not covered: those messages are pinned by tests. | HarshaVPolar |
+
+Open: finish the B22 and B12 logic survivors, and decide whether the five domain modules outside #20 (sanitiser, taste profile, stats, ranker, difficulty) are in scope for v1.0.0.
