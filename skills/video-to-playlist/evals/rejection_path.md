@@ -32,4 +32,4 @@ The user is shown a proposal and the human declines the approval prompt. Nothing
 | Date | Client | Result | Notes |
 |---|---|---|---|
 | 2026-11-30 | in-process MCP client, fixture provider (server side only) | PASS | PROPOSAL_INVALID, stored state REJECTED, no writes |
-| | Claude Desktop (human-judged) | not yet run | |
+| 2026-12-01 | Claude Desktop (Windows), fixture provider, approval mode auto (loopback page; no elicitation in this client), skill not installed | PASS | Run with the happy-path prompt, then Decline on the page. State REJECTED, approval denied, no items added; audit shows only reject. It reported the decline from the server even though the user typed "yes" in chat, said nothing was created, did not retry, and offered a new draft. Judged by HarshaVPolar. |

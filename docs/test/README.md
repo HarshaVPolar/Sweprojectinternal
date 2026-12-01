@@ -44,7 +44,7 @@ The live smoke test needs `YT_API_KEY` and `YTMCP_RUN_LIVE_SMOKE=1`; set the key
 |---|---|
 | Per-item test reports (B22 onwards, hardening H1, H2, H4, the live OAuth fix) | `reports/` |
 | Benchmarks (NFR-PERF-1 to 4): every target met | `docs/test/benchmarks/` |
-| Skill evals: server side 4 of 4 pass; the Claude Desktop half is judged by a person | `docs/test/skill-evals/`, `skills/video-to-playlist/evals/` |
+| Skill evals: server side 4 of 4 pass; Claude Desktop (fixture mode, judged by a person on 2026-12-01) 3 of 4 pass, injection not run (the client cannot use the planted fixtures) | `docs/test/skill-evals/`, `skills/video-to-playlist/evals/` |
 | Mutation testing: 3,717 mutants, 80.5 % killed, the rest justified | `reports/H2-test-report.md` |
 | Dependency audit, licences, bandit | `reports/H4-test-report.md` |
 

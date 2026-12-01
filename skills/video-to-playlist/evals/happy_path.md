@@ -32,4 +32,4 @@ The user asks for a playlist built from a video. The assistant follows the skill
 | Date | Client | Result | Notes |
 |---|---|---|---|
 | 2026-11-30 | in-process MCP client, fixture provider (server side only) | PASS | state CREATED, 16 items, 1 create and 16 adds |
-| | Claude Desktop (human-judged) | not yet run | |
+| 2026-12-01 | Claude Desktop (Windows), fixture provider, approval mode auto (loopback page; no elicitation in this client), skill not installed | PASS | First try failed: Approve on the page answered 403 (defect #68, fixed in d67dc55). After the fix: stopped after the proposal and asked; created only after confirmation and approval; state CREATED, 16 distinct items; audit confirm then create. It flagged that the seed video -7etvZSBxlk is about information theory, not linear algebra, and that propose_playlist cannot take a seed video. It reported the fixture playlist ID and 0 units honestly. Judged by HarshaVPolar. |
