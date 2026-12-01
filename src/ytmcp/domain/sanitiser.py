@@ -5,6 +5,7 @@ import unicodedata
 
 OPEN_DELIMITER: str = "[[UNTRUSTED_YOUTUBE_TEXT]]"
 CLOSE_DELIMITER: str = "[[/UNTRUSTED_YOUTUBE_TEXT]]"
+MAX_SANITISE_PASSES: int = 10  # each pass can only shorten or reorder; two are enough in practice
 
 DELIMITER_RE: re.Pattern[str] = re.compile(
     r"\[\[\s*/?\s*UNTRUSTED_YOUTUBE_TEXT\s*\]\]",
@@ -59,10 +60,17 @@ def sanitise_text(s: str, max_len: int = 500) -> str:
     if max_len < 1:
         raise ValueError("max_len must be at least 1")
 
-    cleaned = _clean_control_chars(s)
-    stripped = _strip_delims_and_tags(cleaned)
-    collapsed = " ".join(stripped.split())
-    return _truncate(collapsed, max_len)
+    # Repeat until nothing changes: removing a control character, tag or delimiter can leave
+    # combining marks adjacent and out of canonical order, which only the next NFKC fixes (#69).
+    text = s
+    for _ in range(MAX_SANITISE_PASSES):
+        cleaned = _clean_control_chars(text)
+        stripped = _strip_delims_and_tags(cleaned)
+        collapsed = " ".join(stripped.split())
+        if collapsed == text:
+            break
+        text = collapsed
+    return _truncate(text, max_len)
 
 
 def wrap_untrusted(s: str) -> str:
