@@ -1,10 +1,10 @@
-# Test Report: H2, Mutation testing (in progress)
+# Test Report: H2, Mutation testing
 
-Date: 2026-12-01. Branch: `main` (team choice for Step 0 hardening). Issue: #20 (stays open). Tool: mutmut 3.9.0 in `.github/workflows/mutation.yml` (Ubuntu, Python 3.11; mutmut does not run on Windows).
+Date: 2026-12-01. Branch: `main` (team choice for Step 0 hardening). Issue: #20. Tool: mutmut 3.9.0 in `.github/workflows/mutation.yml` (Ubuntu, Python 3.11; mutmut does not run on Windows).
 
-## 1. Result so far
+## 1. Result
 
-**Mutation testing works for the first time, and the tests now kill 111 more mutants than before.** Issue #20 asks for B11, B12, B14, B16, B22 and the input validator to be run, with every surviving mutant killed or justified. All six are now covered. The small modules are done. The solver, validator, confirmation gate and approval page still have survivors to triage (section 5).
+**Mutation testing works for the first time. Every surviving mutant in the six items #20 names is now killed or justified, except 10 solver tie-break mutants masked by the greedy alternative (section 5).** Since the scope first covered all six items, 169 more mutants are killed (2,824 to 2,993). The two large equivalent classes were accepted in bulk on 2026-12-01 (section 6).
 
 | Run | Scope | Mutants | Killed | Survived | Timed out |
 |---|---|---|---|---|---|
@@ -12,6 +12,7 @@ Date: 2026-12-01. Branch: `main` (team choice for Step 0 hardening). Issue: #20 
 | 46530711623 (`0f74d3b`) | same | 2,273 | 1,865 (82.1%) | 403 | 5 |
 | 46532064505 (`d255b95`) | + quota ledger, gate, approval page | 3,717 | 2,824 (76.0%) | 879 | 14 |
 | 46538313401 (`b09c377`) | same | 3,717 | 2,935 (79.0%) | 772 | 10 |
+| 46616675586 (`9540d47`) | same | 3,717 | 2,993 (80.5%) | 714 | 10 |
 
 Timed-out mutants count as detected (the mutant made a test hang).
 
@@ -67,20 +68,21 @@ The approval-page case is the most important. Mutants that made `_checked` retur
 | `solve` result without `items=[]` or `total_s=0` | 2 | those are the `SolveResult` defaults |
 | Solver search ranges (`range(uhi + 1)`, `range(2, ...)`, `range(1, uhi - 1)`) and the shortfall `< hi` | 4 | sets with units inside the window are found by the feasible search first; the shortfall pass only decides below the window, and an empty set is filtered out |
 | Solver `greedy_cand or ...`, `sort(key=None)` | 2 | an empty greedy set sorts last and is never chosen over a real one; keys end in the sorted video IDs, so they never tie and tuples sort the same |
+| Gate key creation options (`token_bytes()` without a size, `O_BINARY` lookups, the file mode on Windows) | 5 | `token_bytes()` defaults to 32 bytes; `os.O_BINARY` exists wherever it matters (Windows), and its default is never used; Windows ignores the mode bits apart from read-only |
+| `load_proposal` passing `channel_id=""`, `channel_title=""` | 2 | the same values are the item model's defaults |
+| Elicitation approval value (`token_hex(16)` -> `None`, default size, 17) and `resume = None` | 4 | on the elicitation path the value only feeds a digest whose presence is checked; `None` is falsy like `False` |
+| Second expiry check before eliciting (`>=` -> `>`) and `_get_async_lock(None)` there | 2 | the same instant was checked a moment earlier while preparing; a shared lock gives the same results |
 | Drain loop details (`chunk = None`, `if chunk`, `> 1`, `8193`, `return`) | 6 | each drains a little less, which can only bring back the connection-reset race of #67; the #67 regression test catches that race only some of the time, so these cannot be killed reliably |
 | Approval page `close_connection`, `Content-Length: None` | 4 | HTTP/1.0 closes every connection; clients read to close |
 
 Observation, not a defect: the solver counts durations in 10 s units rounded half up (build contract), so a set whose exact total fits the top of the window can exceed it in units (2 x 525 s = 106 units > 105). The greedy pass in exact seconds recovers it; a test now pins that.
 
-## 5. Still to triage (logic survivors, run 46538313401)
+## 5. What is left (run 46616675586)
 
-| Module | In #20 scope | Logic survivors |
-|---|---|---|
-| `services/confirmation_gate.py` | B22 | 54 (elicitation handling 14, `load_proposal` 10, summary text, constructor checks) |
-| `infra/approval_server.py` | B22 | 50 (`start` 16, page shutdown and retire, drain loop details) |
-| `domain/constraint_solver.py` | B12 | 28 (mostly the closest-shortfall search, where the greedy alternative masks DP mutants) |
-| `domain/tfidf.py`, `quota_ledger.py`, validator | B14, B16 | 14 (several of the equivalent kinds above) |
-| sanitiser, taste profile, stats, ranker, difficulty | no | 103 |
+| Module | In #20 scope | Logic survivors | State |
+|---|---|---|---|
+| Gate, approval page, solver, validator, TF-IDF, ledger, cosine | yes | 107 | all in the equivalent kinds of section 4, except the 10 below |
+| sanitiser, taste profile, stats, ranker, difficulty | no | 103 | not triaged; scope decision open (section 6) |
 
 The full list with diffs is in the `mutmut-results` artifact of each run (`mutmut-survivors.txt`).
 
@@ -92,4 +94,4 @@ Not killed, masked by the greedy alternative: the closest-shortfall search's rel
 |---|---|---|
 | 2026-12-01 | The two large equivalent classes, error-message wording only and letter case of literals (mostly SQL), are accepted as justified in bulk, with the reasons in section 4, instead of one by one. A wording mutant on a message that names a user-facing parameter is not covered: those messages are pinned by tests. | HarshaVPolar |
 
-Open: finish the B22 and B12 logic survivors, and decide whether the five domain modules outside #20 (sanitiser, taste profile, stats, ranker, difficulty) are in scope for v1.0.0.
+Open: whether the 10 masked solver tie-break mutants are accepted, and whether the five domain modules outside #20 (sanitiser, taste profile, stats, ranker, difficulty) are in scope for v1.0.0.
