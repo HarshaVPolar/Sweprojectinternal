@@ -38,6 +38,7 @@ While checking the test selection for other leaks, a Windows-only flaky failure 
 | `3ecce59` | Confirmation gate (B22) | gate key in a new nested folder and in the "another process wrote it first" branch; **the expiry instant itself** (tests used 901 s, not 900 s); asking again after a decision |
 | after `a31a56d` | Confirmation gate (B22) | `load_proposal` fields read back; smallest valid secret and TTL; expiry reached exactly during elicitation; elicitation after a pending page withdraws the page approval |
 | 2026-12-01 | Approval page (B22) | a decision retires the page (stops listening, removed); requests while a decision is being recorded get 409; a refusal without a body is answered at once, not after the drain timeout |
+| 2026-12-01 | Gate (B22), solver (B12) | overlapping elicitations for one proposal ask once; a feasible set at exactly the window floor; equal relevance prefers the total closest to the target |
 | `b09c377` | Approval page (B22) | **a refused GET (wrong Host or nonce) must not be followed by the page and its CSRF value**; malformed requests (no or non-numeric Content-Length, empty body, exactly 4 KiB, invalid UTF-8, no decision); a failing decide callback; a slow client |
 
 The approval-page case is the most important. Mutants that made `_checked` return `True` after refusing would send the 403 and then the full page with its CSRF value to a DNS-rebinding request. The existing tests used `http.client`, which reads only the first response, so they could not see it. The code was correct; the test now proves it.
@@ -61,6 +62,11 @@ The approval-page case is the most important. Mutants that made `_checked` retur
 | Default `ttl_minutes` | 1 | the server always passes it from `config/default.toml` |
 | Approval page thread options (`daemon`, `poll_interval`, `join` timeout and conditions in shutdown) | about 15 | `daemon` only matters at interpreter exit; `httpd.shutdown()` already waits for the serving loop, so the join adds nothing observable |
 | Approval page `decided = None` at start, `ok = None`, `length = -2` | 3 | falsy like `False`; both negative |
+| Gate `_get_async_lock(None)` | 1 | every proposal would share one lock: coarser, same results |
+| Gate summary and playlist-title truncation (150 -> 151, 200 -> 201, no limit) | about 6 | the request model already caps the title at 150 characters; the shortfall message is built short |
+| `solve` result without `items=[]` or `total_s=0` | 2 | those are the `SolveResult` defaults |
+| Solver search ranges (`range(uhi + 1)`, `range(2, ...)`, `range(1, uhi - 1)`) and the shortfall `< hi` | 4 | sets with units inside the window are found by the feasible search first; the shortfall pass only decides below the window, and an empty set is filtered out |
+| Solver `greedy_cand or ...`, `sort(key=None)` | 2 | an empty greedy set sorts last and is never chosen over a real one; keys end in the sorted video IDs, so they never tie and tuples sort the same |
 | Drain loop details (`chunk = None`, `if chunk`, `> 1`, `8193`, `return`) | 6 | each drains a little less, which can only bring back the connection-reset race of #67; the #67 regression test catches that race only some of the time, so these cannot be killed reliably |
 | Approval page `close_connection`, `Content-Length: None` | 4 | HTTP/1.0 closes every connection; clients read to close |
 
@@ -77,6 +83,8 @@ Observation, not a defect: the solver counts durations in 10 s units rounded hal
 | sanitiser, taste profile, stats, ranker, difficulty | no | 103 |
 
 The full list with diffs is in the `mutmut-results` artifact of each run (`mutmut-survivors.txt`).
+
+Not killed, masked by the greedy alternative: the closest-shortfall search's relevance tie-break (`-round(..., 9)` sign and rounding, 10 mutants on the DP and greedy keys). Greedy always proposes the most relevant videos first, so for two shortfall sets of equal length the more relevant one is reached either way in every case tried. A test would need a pool where greedy misses the most relevant equal-length set; left open as low value.
 
 ## 6. Decisions
 

@@ -183,3 +183,26 @@ def test_greedy_rescues_a_set_the_unit_rounding_hides_from_the_dp() -> None:
     assert result.feasible
     assert sorted(ids(result.items)) == ["r1", "r2"]
     assert result.total_s == 1050
+
+
+def test_a_set_at_exactly_the_window_floor_is_feasible() -> None:
+    # Window 950..1050. The most relevant set lasts exactly 950 s; a less relevant one lasts
+    # 1000 s. The floor is inside the window, so relevance decides.
+    filler = [c(f"z{i}", 1200, 0.01, chr(ord("f") + i)) for i in range(GREEDY_THRESHOLD)]
+    floor = [c("f1", 450, 0.5, "a"), c("f2", 500, 0.5, "b")]  # 950 s, relevance 1.0
+    other = [c("o1", 500, 0.3, "c"), c("o2", 500, 0.3, "d")]  # 1000 s, relevance 0.6
+    result = solve([*filler, *floor, *other], spec(1000))
+    assert result.feasible
+    assert sorted(ids(result.items)) == ["f1", "f2"]
+    assert result.total_s == 950
+
+
+def test_equal_relevance_prefers_the_total_closest_to_the_target() -> None:
+    # Window 950..1050, target 1000. 960 s, 980 s and 1000 s pairs all have relevance 0.8.
+    filler = [c(f"z{i}", 1200, 0.01, chr(ord("f") + i)) for i in range(GREEDY_THRESHOLD)]
+    pool = [c("a1", 480, 0.4, "a"), c("a2", 480, 0.4, "b")]
+    pool += [c("b1", 500, 0.4, "c"), c("b2", 500, 0.4, "d")]
+    result = solve([*filler, *pool], spec(1000))
+    assert result.feasible
+    assert result.total_s == 1000
+    assert sorted(ids(result.items)) == ["b1", "b2"]

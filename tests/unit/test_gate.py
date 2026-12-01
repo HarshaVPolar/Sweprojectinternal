@@ -1373,3 +1373,34 @@ def test_elicitation_after_a_pending_page_replaces_the_page_approval(
     assert asyncio.run(g.request_approval(load_proposal(conn, pid), FakeCtx())) == "granted"
     assert row(conn, pid)["approval_state"] == "granted"
     assert g.decide(pid, "decline", old_value) is False
+
+
+class SlowCtx(FakeCtx):
+    """Elicitation that yields to the event loop while the person is 'answering'."""
+
+    async def elicit(self, message: str) -> str:
+        self.messages.append(message)
+        await asyncio.sleep(0.05)
+        return "accept"
+
+
+def test_overlapping_elicitations_for_one_proposal_ask_once(
+    gate_env: GateEnv, make_proposal_row: Callable[..., str]
+) -> None:
+    # Two tool calls ask for the same approval at once. The per-proposal lock makes the second
+    # wait; it then finds the approval granted and returns without asking the person again.
+    gate, conn, clock, _, _ = gate_env
+    g = gate(mode="elicitation")
+    pid = make_proposal_row(conn, clock)
+    ctx1, ctx2 = SlowCtx(), SlowCtx()
+
+    async def both() -> list[str]:
+        return list(
+            await asyncio.gather(
+                g.request_approval(load_proposal(conn, pid), ctx1),
+                g.request_approval(load_proposal(conn, pid), ctx2),
+            )
+        )
+
+    assert asyncio.run(both()) == ["granted", "granted"]
+    assert len(ctx1.messages) + len(ctx2.messages) == 1
