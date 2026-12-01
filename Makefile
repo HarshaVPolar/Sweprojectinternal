@@ -29,5 +29,5 @@ record:
 	$(PYTHON) scripts/record_fixtures.py --dry-run
 
 docs:
-	@echo "docs target is not implemented yet"
-	@exit 1
+	$(PYTHON) scripts/build_docs.py
+	$(PYTHON) scripts/build_docs.py --check
