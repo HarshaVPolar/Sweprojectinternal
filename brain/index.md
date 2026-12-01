@@ -15,6 +15,7 @@ Entry point of the second brain. Maintained by the brain-refine skill (SK-14). L
 
 - [[review-stage-1]]: Stage 1 review: what worked, what did not, what to change.
 - [[review-stage-2]]: Stage 2 review: what worked, what did not, what to change.
+- [[review-stage-3]]: Stage 3 review: exit criteria, decisions, what worked, what did not, what carries into Stage 4.
 - [[schedule]]: Planned calendar, stages and exit criteria.
 
 ## Areas
