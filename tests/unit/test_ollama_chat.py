@@ -1,0 +1,87 @@
+"""scripts/ollama_chat.py: the Ollama loop, with a fake model and a fake session."""
+
+import asyncio
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "ollama_chat_t", ROOT / "scripts" / "ollama_chat.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["ollama_chat_t"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+oc = _load()
+
+
+def test_tools_are_converted_to_ollama_format() -> None:
+    tool = SimpleNamespace(name="get_quota_status", description="Quota.", input_schema={})
+    [out] = oc.to_ollama_tools([tool])
+    assert out["type"] == "function"
+    assert out["function"]["name"] == "get_quota_status"
+    assert out["function"]["parameters"] == {"type": "object", "properties": {}}
+
+
+def test_arguments_from_small_models_are_cleaned() -> None:
+    assert oc.parse_arguments('{"video": "abc", "x": null}') == {"video": "abc"}
+    assert oc.parse_arguments("not json") == {}
+    assert oc.parse_arguments(None) == {}
+
+
+class FakeSession:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        self.calls.append((name, args))
+        return SimpleNamespace(structured_content={"ok": True, "remaining": 9500}, content=[])
+
+
+def test_tool_calls_run_and_results_go_back_to_the_model() -> None:
+    replies = iter(
+        [
+            {
+                "role": "assistant",
+                "tool_calls": [{"function": {"name": "get_quota_status", "arguments": {}}}],
+            },
+            {"role": "assistant", "content": "9500 left."},
+        ]
+    )
+    seen: list[list[dict[str, Any]]] = []
+
+    def chat(messages: list[dict[str, Any]], tools: Any) -> dict[str, Any]:
+        seen.append(list(messages))
+        return next(replies)
+
+    session = FakeSession()
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "quota?"}]
+    reply = asyncio.run(oc.answer(session, chat, messages, [], {"get_quota_status"}, False))
+    assert reply == "9500 left."
+    assert session.calls == [("get_quota_status", {})]
+    tool_msg = seen[1][-1]
+    assert tool_msg["role"] == "tool" and json.loads(tool_msg["content"])["remaining"] == 9500
+
+
+def test_unknown_tools_are_not_called_and_loops_stop() -> None:
+    def chat(messages: Any, tools: Any) -> dict[str, Any]:
+        return {"role": "assistant", "tool_calls": [{"function": {"name": "delete_everything"}}]}
+
+    session = FakeSession()
+    reply = asyncio.run(oc.answer(session, chat, [], [], {"get_quota_status"}, False))
+    assert session.calls == []
+    assert "too many tool calls" in reply

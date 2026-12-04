@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: setup lint test cov mutate local-check live-user record docs
+.PHONY: setup lint test cov mutate local-check live-user ollama record docs
 
 setup:
 	$(PYTHON) -m pip install --upgrade pip
@@ -34,3 +34,6 @@ record:
 docs:
 	$(PYTHON) scripts/build_docs.py
 	$(PYTHON) scripts/build_docs.py --check
+
+ollama:
+	$(PYTHON) scripts/ollama_chat.py

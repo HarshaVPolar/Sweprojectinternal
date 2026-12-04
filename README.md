@@ -28,6 +28,7 @@ Install and connect it to Claude Desktop, sign in, example prompts, approval, qu
 | `make docs` | regenerate docs/api/reference.md from the server and check the catalogue |
 | `make mutate` | mutation testing (Linux or macOS) |
 | `make local-check` | build, tests, server start and one read-only call |
+| `make ollama` | chat with the tools through a local Ollama model (llama3.1:8b by default; `--live` for real YouTube) |
 
 | Documentation | Where |
 |---|---|
