@@ -131,5 +131,15 @@ def translate_api_error(status: int, body: Any = None) -> YtmcpError:
     if status == 400:
         return InvalidParameter()
 
-    # 8. Upstream error (anything else)
+    # 8. The API is not enabled in the Cloud project: retrying cannot help (#70)
+    if "accessNotConfigured" in reasons:
+        return UpstreamError(
+            "YouTube Data API v3 is not enabled in the Google Cloud project of these credentials.",
+            next_step=(
+                "Enable YouTube Data API v3 in the Cloud Console (APIs & Services, Library), "
+                "wait a few minutes, then retry."
+            ),
+        )
+
+    # 9. Upstream error (anything else)
     return UpstreamError()

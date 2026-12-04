@@ -31,6 +31,7 @@ python -m pytest -m security                # one level
 python scripts/run_benchmarks.py --write    # record benchmarks in docs/test/benchmarks/
 python scripts/run_skill_evals.py --write   # record skill evals in docs/test/skill-evals/
 python scripts/local_check.py               # build, tests, server start, one read-only call
+make live-user                              # every tool once against real YouTube (needs keys; --write adds a playlist)
 make docs                                   # regenerate and check the API reference
 ```
 
@@ -60,6 +61,7 @@ Every defect gets a GitHub issue (where possible) and a regression test named af
 | #67 | 2026-12-01, mutation testing H2 | The approval page closed the connection without reading a refused request's body, so on Windows the refusal could be lost | `4cadcb4` | `tests/security/test_regression_issue_67.py` |
 | #68 | 2026-12-01, Claude Desktop fixture run | The approval page sent `Referrer-Policy: no-referrer`, so browsers sent `Origin: null` on its form and the page refused every real approval (403) | the policy is `same-origin` | `tests/security/test_regression_issue_68.py`, confirmed in a real browser |
 | #69 | 2026-12-01, Hypothesis fuzzing | `sanitise_text` was not idempotent when a removed control character or tag left two combining marks out of order | repeat the steps until the text is stable | `tests/security/test_regression_issue_69.py` |
+| #70 | 2026-12-04, live OAuth trial | A disabled YouTube Data API was reported as UPSTREAM_ERROR "try again shortly" | message and next step say to enable the API in the Cloud project | `tests/negative/test_regression_issue_70.py` |
 
 Defects in the test setup rather than the product (found in H2): mutmut's sandbox lacked modules and files, the mutation workflow reported success when nothing was tested, and one test reloaded a module for every later test. All fixed; see `reports/H2-test-report.md` section 2.
 

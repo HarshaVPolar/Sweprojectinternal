@@ -27,6 +27,7 @@ Hardening (Stage 3, H1 to H6):
 - Mutation testing (H2): mutmut now runs on the domain, quota guard and ledger, confirmation gate and approval page (3,717 mutants, 80.5 % killed); tests added for the gaps it found; triage in reports/H2-test-report.md.
 - Purge command `scripts/purge_cache.py` (all cached data and proposals, `--expired-only`, `--tokens`), privacy notice and YouTube API Services attribution in docs/user/guide.md and the README (H3).
 - Dependency checks (H4): the CI test job installs from `requirements.lock`; the audit job now fails the build on a known vulnerability, a licence outside the allow-list or a medium bandit finding; a manual `lock` workflow regenerates the lock; triage in reports/H4-test-report.md.
+- Live user check (S4-2): `make live-user` runs every tool once against real YouTube and, with `--write`, creates a small private playlist behind the approval page.
 - Documentation (H5): user guide (setup, sign-in, example prompts, approval, quota, troubleshooting, privacy notice), test documentation with a defect log (docs/test/README.md), and `make docs`, which generates docs/api/reference.md from the running server and checks the catalogue against it.
 
 Stages 0 to 2:
@@ -50,6 +51,7 @@ Stages 0 to 2:
 
 - Live mode: the live provider received only the API key, so every call needing the user's account answered AUTH_REQUIRED; it now uses the OAuth credentials (fix report in reports/).
 - Overlapping tool or resource calls shared the SQLite connection across worker threads and failed; handlers now run one at a time under a lock (#66).
+- A disabled YouTube Data API was reported as UPSTREAM_ERROR "try again shortly"; the message now says to enable the API (#70).
 - The approval page refused every approval made in a real browser: its `Referrer-Policy: no-referrer` made browsers send `Origin: null`, which the Origin check rejects (#68).
 - Sanitising untrusted text twice could reorder combining marks; the sanitiser now repeats its steps until the text is stable (#69).
 - Windows: the approval page could lose a refusal because it closed the connection without reading the request body (#67).
