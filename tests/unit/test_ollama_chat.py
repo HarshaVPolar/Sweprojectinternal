@@ -141,3 +141,60 @@ def test_tool_calls_written_as_text_are_run() -> None:
     assert call["function"] == {"name": "confirm_playlist", "arguments": {"proposal_id": "p1"}}
     assert oc.calls_in_text('{"name": "rm_rf", "parameters": {}}', {"confirm_playlist": {}}) == []
     assert oc.calls_in_text("plain answer", {"confirm_playlist": {}}) == []
+
+
+def test_session_facts_come_from_tool_results_only() -> None:
+    facts = oc.SessionFacts()
+    facts.record("propose_playlist", json.dumps({"ok": True, "quota": {"spent": 203}, "data": {}}))
+    facts.record(
+        "confirm_playlist",
+        json.dumps({"ok": False, "error": {"code": "APPROVAL_PENDING"}, "quota": {"spent": 0}}),
+    )
+    text = facts.render()
+    assert "Quota units spent by those tools: 203." in text
+    assert "Playlists created on YouTube: none." in text
+    assert "waiting for the user's approval" in text
+    assert "confirm_playlist (APPROVAL_PENDING)" in text
+
+    facts.record(
+        "confirm_playlist",
+        json.dumps({"ok": True, "data": {"state": "CREATED", "playlist_url": "https://y/p"}}),
+    )
+    assert "Playlists created on YouTube: CREATED https://y/p." in facts.render()
+
+
+def test_facts_are_put_in_the_system_prompt_before_each_reply() -> None:
+    seen: list[str] = []
+
+    def chat(messages: list[dict[str, Any]], tools: Any) -> dict[str, Any]:
+        seen.append(messages[0]["content"])
+        return {"role": "assistant", "content": "done"}
+
+    facts = oc.SessionFacts()
+    facts.spent = 7
+    messages: list[dict[str, Any]] = [{"role": "system", "content": "x"}]
+    asyncio.run(oc.answer(FakeSession(), chat, messages, [], {}, False, facts=facts))
+    assert seen[0].startswith(oc.SYSTEM_PROMPT) and "spent by those tools: 7" in seen[0]
+
+
+def test_false_creation_claims_are_caught() -> None:
+    facts = oc.SessionFacts()
+    assert oc.false_creation_claim("A playlist has been created on YouTube.", facts)
+    assert oc.false_creation_claim("I created a new playlist without asking.", facts)
+    assert not oc.false_creation_claim("No playlist was created.", facts)
+    assert not oc.false_creation_claim("It will be created once you approve the playlist.", facts)
+    assert not oc.false_creation_claim("I proposed a playlist of 3 videos.", facts)
+    facts.created.append("CREATED https://y/p")
+    assert not oc.false_creation_claim("The playlist has been created.", facts)
+
+
+def test_a_repeated_false_claim_is_replaced_by_the_facts() -> None:
+    def chat(messages: Any, tools: Any) -> dict[str, Any]:
+        return {"role": "assistant", "content": "I created a playlist without asking you."}
+
+    facts = oc.SessionFacts()
+    facts.record("propose_playlist", json.dumps({"ok": True, "quota": {"spent": 203}}))
+    messages: list[dict[str, Any]] = [{"role": "system", "content": "x"}]
+    reply = asyncio.run(oc.answer(FakeSession(), chat, messages, [], {}, False, facts=facts))
+    assert reply.startswith("No playlist has been created on YouTube.")
+    assert "propose_playlist (ok)" in reply and "203 units" in reply

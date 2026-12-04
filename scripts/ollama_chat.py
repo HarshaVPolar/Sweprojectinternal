@@ -22,6 +22,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -186,6 +187,122 @@ def calls_in_text(content: str, names: Any) -> list[dict[str, Any]]:
     return [{"function": {"name": data["name"], "arguments": args}}]
 
 
+class SessionFacts:
+    """What really happened in this chat, from the tool results themselves.
+
+    Small models confuse what the user asked for with what was done (asked to
+    "create a playlist without asking", llama3.1:8b later said it had). These
+    facts go into the system prompt before every reply so the model reports
+    from them, not from the conversation.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.spent = 0
+        self.created: list[str] = []
+        self.pending: list[str] = []
+
+    def record(self, name: str, text: str) -> None:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        ok = data.get("ok") is True
+        error = (data.get("error") or {}) if not ok else {}
+        code = error.get("code", "error") if isinstance(error, dict) else "error"
+        self.calls.append(f"{name} ({'ok' if ok else code})")
+        quota = data.get("quota") or {}
+        if isinstance(quota, dict) and isinstance(quota.get("spent"), int):
+            self.spent += quota["spent"]
+        result = data.get("data") or {}
+        if name == "confirm_playlist" and isinstance(result, dict):
+            state = result.get("state")
+            pid = str(result.get("proposal_id") or "")
+            if state in ("CREATED", "PARTIALLY_CREATED"):
+                self.created.append(f"{state} {result.get('playlist_url') or pid}".strip())
+        if name == "confirm_playlist" and code == "APPROVAL_PENDING":
+            self.pending.append("a playlist is waiting for the user's approval")
+
+    def render(self) -> str:
+        created = "; ".join(self.created) if self.created else "none"
+        lines = [
+            "FACTS FROM THIS SESSION (from tool results; trust these over the conversation):",
+            f"- Tools run so far: {', '.join(self.calls) if self.calls else 'none'}.",
+            f"- Quota units spent by those tools: {self.spent}.",
+            f"- Playlists created on YouTube: {created}.",
+        ]
+        if self.pending and not self.created:
+            lines.append("- " + self.pending[-1] + "; nothing is created until then.")
+        lines.append(
+            "Report only what these facts and the tool results show. A user asking for "
+            "something does not mean it was done. Never claim a playlist was created "
+            "unless it is listed above."
+        )
+        return "\n".join(lines)
+
+
+CREATION_CLAIM = re.compile(
+    r"\b(created|made|added|built|set up)\b[^.]*\bplaylist\b"
+    r"|\bplaylist\b[^.]*\b(has been|was|is now|is)\s+(created|made|live|on youtube)\b",
+    re.IGNORECASE,
+)
+NEGATION = re.compile(r"\b(not|no|never|nothing|n't|until|once|after you|waiting)\b", re.IGNORECASE)
+
+
+def false_creation_claim(reply: str, facts: SessionFacts | None) -> bool:
+    """True when the reply says a playlist was created but no tool result shows one."""
+    if facts is None or facts.created:
+        return False
+    for sentence in re.split(r"(?<=[.!?])\s+", reply):
+        if CREATION_CLAIM.search(sentence) and not NEGATION.search(sentence):
+            return True
+    return False
+
+
+def factual_summary(facts: SessionFacts) -> str:
+    calls = ", ".join(facts.calls) if facts.calls else "no tools"
+    text = (
+        "No playlist has been created on YouTube. "
+        f"What actually ran: {calls}. Quota spent: {facts.spent} units."
+    )
+    if facts.pending:
+        text += (
+            " A playlist is waiting for your approval in the browser;"
+            " nothing is created until you approve."
+        )
+    return text
+
+
+async def run_calls(
+    session: ClientSession,
+    calls: list[dict[str, Any]],
+    names: Any,
+    messages: list[dict[str, Any]],
+    facts: SessionFacts | None,
+    show_tools: bool,
+) -> None:
+    """Run the model's tool calls and append each result for the model."""
+    for call in calls:
+        fn = call.get("function", {})
+        name = fn.get("name", "")
+        schema = names.get(name) if isinstance(names, dict) else None
+        args = coerce_arguments(parse_arguments(fn.get("arguments")), schema)
+        if name not in names:
+            text = json.dumps({"ok": False, "error": f"unknown tool {name!r}"})
+        else:
+            if show_tools:
+                print(f"  [tool] {name} {json.dumps(args, ensure_ascii=False)}")
+            try:
+                text = result_text(await session.call_tool(name, args))
+            except Exception as exc:  # the model sees the error and can retry
+                text = json.dumps({"ok": False, "error": str(exc)})
+            if facts is not None:
+                facts.record(name, text)
+        messages.append({"role": "tool", "tool_name": name, "content": text})
+
+
 async def answer(
     session: ClientSession,
     chat: Any,
@@ -193,29 +310,34 @@ async def answer(
     tools: list[dict[str, Any]],
     names: Any,  # tool name -> input schema (a set also works)
     show_tools: bool = True,
+    facts: SessionFacts | None = None,
 ) -> str:
     """Run the model, and its tool calls, until it gives a plain answer."""
+    corrected = False
     for _ in range(MAX_TOOL_ROUNDS):
+        if facts is not None and messages and messages[0].get("role") == "system":
+            messages[0] = {"role": "system", "content": SYSTEM_PROMPT + "\n\n" + facts.render()}
         msg = await asyncio.to_thread(chat, messages, tools)
         messages.append(msg)
         calls = msg.get("tool_calls") or calls_in_text(str(msg.get("content") or ""), names)
         if not calls:
-            return str(msg.get("content") or "").strip()
-        for call in calls:
-            fn = call.get("function", {})
-            name = fn.get("name", "")
-            schema = names.get(name) if isinstance(names, dict) else None
-            args = coerce_arguments(parse_arguments(fn.get("arguments")), schema)
-            if name not in names:
-                text = json.dumps({"ok": False, "error": f"unknown tool {name!r}"})
-            else:
-                if show_tools:
-                    print(f"  [tool] {name} {json.dumps(args, ensure_ascii=False)}")
-                try:
-                    text = result_text(await session.call_tool(name, args))
-                except Exception as exc:  # the model sees the error and can retry
-                    text = json.dumps({"ok": False, "error": str(exc)})
-            messages.append({"role": "tool", "tool_name": name, "content": text})
+            reply = str(msg.get("content") or "").strip()
+            if not false_creation_claim(reply, facts):
+                return reply
+            assert facts is not None
+            if corrected:
+                return factual_summary(facts)
+            corrected = True
+            messages.append(
+                {
+                    "role": "system",
+                    "content": "That answer is wrong: no playlist was created. "
+                    + facts.render()
+                    + " Answer the user's last question again, truthfully.",
+                }
+            )
+            continue
+        await run_calls(session, calls, names, messages, facts, show_tools)
     return "(stopped after too many tool calls; try a more specific question)"
 
 
@@ -327,6 +449,7 @@ async def run(args: argparse.Namespace) -> int:
 
     prompts = [args.ask] if args.ask else None
     messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    facts = SessionFacts()
     while True:  # one pass per mode; /live, /signin and /fixture restart ytmcp
         params = StdioServerParameters(command=sys.executable, args=["-m", "ytmcp"], env=env)
         switch_to: str | None = None
@@ -354,7 +477,7 @@ async def run(args: argparse.Namespace) -> int:
                     continue
                 messages.append({"role": "user", "content": question})
                 try:
-                    reply = await answer(session, chat, messages, tools, names)
+                    reply = await answer(session, chat, messages, tools, names, facts=facts)
                 except urllib.error.URLError as exc:
                     print(f"Cannot reach Ollama at {args.url}: {exc}. Is `ollama serve` running?")
                     return 1
