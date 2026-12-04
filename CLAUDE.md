@@ -16,8 +16,8 @@ If a task conflicts with the SRS or the build contract, stop and ask. Never inve
 - src/ytmcp/providers: YouTubeProvider interface, live, fixture, recording
 - src/ytmcp/infra: db, cache, quota ledger, tokens, oauth, rate limiter, audit log, clock, approval server
 - config/default.toml: every tunable value (quota costs, weights, TTLs, limits)
-- skills/: Agent Skills, one folder each with a SKILL.md
-- brain/: Obsidian second brain (PARA). docs/: design, ADRs, tests, AI briefs
+- skills/: Agent Skills, one folder each with a SKILL.md; the second-brain skills are under skills/brain/
+- brain/: Obsidian second brain (PARA). docs/: design, ADRs, testing.md, defects.md, AI briefs
 - tests/: unit, integration, system, negative, security, skill_eval, fixtures
 
 ## Commands

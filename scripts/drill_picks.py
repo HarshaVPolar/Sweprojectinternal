@@ -32,7 +32,10 @@ def changes(root: Path = ROOT) -> list[str]:
 
 
 def skills(root: Path = ROOT) -> list[str]:
-    return sorted(p.parent.name for p in (root / "skills").glob("*/SKILL.md"))
+    return sorted(
+        p.parent.relative_to(root / "skills").as_posix()
+        for p in (root / "skills").rglob("SKILL.md")
+    )
 
 
 def notes(root: Path = ROOT) -> list[str]:

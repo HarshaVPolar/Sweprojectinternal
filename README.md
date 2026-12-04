@@ -35,7 +35,7 @@ Install and connect it to Claude Desktop, sign in, example prompts, approval, qu
 | Requirements | docs/srs/ (SRS v1.0 and Addendum 1) |
 | Build contract, architecture, design, ADRs | docs/design/, docs/adr/ |
 | Tools, resources and error codes | docs/api/tools.md (explained), docs/api/reference.md (generated) |
-| Tests, results and defect log | docs/test/README.md, reports/ |
+| Tests, results and defect log | docs/testing.md, docs/defects.md, reports/ |
 | Requirement to code to test | docs/traceability.md |
 | Newcomer's guide | HANDOFF.md |
 | Demo script, the two demo clients, comprehension drill, releasing | docs/demo/demo-script.md, docs/demo/clients.md, docs/demo/drill.md, docs/release.md |

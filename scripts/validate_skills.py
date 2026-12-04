@@ -96,6 +96,18 @@ def validate_skill_dir(d: Path, strict_skills: bool) -> tuple[list[str], int]:
     return errors, 0
 
 
+def skill_dirs(skills_dir: Path) -> list[Path]:
+    """Skill folders: skills/<name>/, or skills/<group>/<name>/ (e.g. skills/brain/)."""
+    found: list[Path] = []
+    for d in sorted(p for p in skills_dir.iterdir() if p.is_dir()):
+        children = [c for c in sorted(d.iterdir()) if (c / "SKILL.md").is_file()]
+        if not (d / "SKILL.md").is_file() and children:
+            found.extend(children)
+        else:
+            found.append(d)
+    return found
+
+
 def main() -> None:
     """Main entry point for skills validation."""
     skills_dir = Path("skills")
@@ -104,7 +116,7 @@ def main() -> None:
         sys.exit(1)
 
     strict_skills = os.environ.get("STRICT_SKILLS") == "1"
-    subdirs = sorted([d for d in skills_dir.iterdir() if d.is_dir()], key=lambda p: p.name)
+    subdirs = skill_dirs(skills_dir)
 
     total_warnings = 0
     all_errors: list[str] = []

@@ -144,8 +144,11 @@ def test_the_user_guide_explains_every_error_code() -> None:
 
 
 def test_the_test_documentation_has_a_plan_results_and_a_defect_log() -> None:
-    text = (ROOT / "docs" / "test" / "README.md").read_text(encoding="utf-8")
-    for heading in ("## Test levels", "## Running the tests", "## Results", "## Defect log"):
+    text = (ROOT / "docs" / "testing.md").read_text(encoding="utf-8")
+    for heading in ("## Test levels", "## Running the tests", "## Results"):
         assert f"\n{heading}\n" in text, heading
-    for issue in ("#65", "#66", "#67"):
-        assert issue in text, issue
+    assert "docs/defects.md" in text
+    defects = (ROOT / "docs" / "defects.md").read_text(encoding="utf-8")
+    assert defects.startswith("# Defect log\n")
+    for issue in ("#65", "#66", "#67", "#68", "#69", "#70"):
+        assert issue in defects, issue

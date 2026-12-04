@@ -30,7 +30,7 @@ Hardening (Stage 3, H1 to H6):
 - Two MCP clients checked in fixture mode: Claude Desktop and the MCP Inspector (docs/demo/clients.md, S4-4).
 - Stage 4 preparation: a timed demo script with fallbacks (docs/demo/demo-script.md), the comprehension drill with random picks (`scripts/drill_picks.py`, docs/demo/drill.md), and the release workflow `release.yml` that checks versions and the CHANGELOG, runs the tests and publishes the GitHub release (docs/release.md).
 - Live user check (S4-2): `make live-user` runs every tool once against real YouTube and, with `--write`, creates a small private playlist behind the approval page.
-- Documentation (H5): user guide (setup, sign-in, example prompts, approval, quota, troubleshooting, privacy notice), test documentation with a defect log (docs/test/README.md), and `make docs`, which generates docs/api/reference.md from the running server and checks the catalogue against it.
+- Documentation (H5): user guide (setup, sign-in, example prompts, approval, quota, troubleshooting, privacy notice), test documentation (docs/testing.md) with a defect log (docs/defects.md), and `make docs`, which generates docs/api/reference.md from the running server and checks the catalogue against it.
 
 Stages 0 to 2:
 
