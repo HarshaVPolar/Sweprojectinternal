@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: setup lint test cov mutate local-check record docs
+.PHONY: setup lint test cov mutate local-check live-user record docs
 
 setup:
 	$(PYTHON) -m pip install --upgrade pip
@@ -24,6 +24,9 @@ mutate:
 
 local-check:
 	$(PYTHON) scripts/local_check.py
+
+live-user:
+	$(PYTHON) scripts/live_user.py
 
 record:
 	$(PYTHON) scripts/record_fixtures.py --dry-run
