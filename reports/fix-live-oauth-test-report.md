@@ -29,6 +29,10 @@ Date: 2026-12-01. Branch: `fix/live-oauth-wiring`. Commits: `8ad10ea` (regressio
 
 ## 4. Gaps
 
-- Not yet tried with a real Google account: the consent flow, keyring storage and refresh have only been exercised by their own unit tests and the mocks above. That is the first step of S4-2.
+- Tried with a real Google account: see section 5.
 - The first user-scoped live call opens the browser for consent from inside a tool call; the AI client waits until the user finishes. This is the ADR-005 desktop flow, but it has not been timed against client timeouts.
 - No GitHub issue was filed (the repository is public), so the test file is not named `test_regression_issue_NN`.
+
+## 5. Live trial (2026-12-04)
+
+Live OAuth trial on 2026-12-04 with a test-user account (scratch script, not committed): Google consent for `youtube.readonly` worked; the token was stored in the Windows Credential Manager and reused by a new process without a browser; a live `analyse_engagement` returned top channels, categories, duration statistics, trend and the comparison, spending 23 units (estimate 10 to 30); `get_auth_status` showed `channel_present: true`. The first attempt failed because YouTube Data API v3 was disabled in the Cloud project that owns the OAuth client (403 `accessNotConfigured`); after enabling it the trial passed. ytmcp reported that as `UPSTREAM_ERROR` "try again shortly" (#70). Not yet tried live: a playlist write with the `youtube` scope (S4-2).

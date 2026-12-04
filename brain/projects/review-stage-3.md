@@ -48,7 +48,7 @@ From Stage 4 (feature freeze): every change through a pull request with a non-au
 
 # Carried into Stage 4
 
-- Live OAuth trial with a test account (S4-2, #26).
+- Live OAuth trial with a test account: passed on 2026-12-04 (read-only scope; see reports/fix-live-oauth-test-report.md section 5). Still for S4-2 (#26): a live playlist write, and checking that the API key and OAuth client share one Cloud project.
 - Skill eval injection scenario in a real client (needs a way to point the server at planted fixtures).
 - Process debt above (S4-6 preparation).
 
