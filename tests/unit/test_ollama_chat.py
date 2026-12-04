@@ -39,6 +39,7 @@ def test_tools_are_converted_to_ollama_format() -> None:
 
 def test_arguments_from_small_models_are_cleaned() -> None:
     assert oc.parse_arguments('{"video": "abc", "x": null}') == {"video": "abc"}
+    assert oc.parse_arguments({"title": "null", "topic": "x"}) == {"topic": "x"}
     assert oc.parse_arguments("not json") == {}
     assert oc.parse_arguments(None) == {}
 
@@ -116,3 +117,27 @@ def test_signin_uses_ytmcp_oauth_and_reports_without_the_token(
     }
     assert asyncio.run(oc.command("/signin", env)) == "live"
     assert "signed in (read-only access)" in capsys.readouterr().out
+
+
+def test_small_model_arguments_are_coerced_to_the_schema() -> None:
+    schema = {
+        "properties": {
+            "dimensions": {"anyOf": [{"type": "array"}, {"type": "null"}]},
+            "top_k": {"type": "integer"},
+            "language": {"type": "string"},
+        }
+    }
+    args = {"dimensions": "['top_channels', 'categories']", "top_k": "10", "language": "English"}
+    assert oc.coerce_arguments(args, schema) == {
+        "dimensions": ["top_channels", "categories"],
+        "top_k": 10,
+        "language": "en",
+    }
+
+
+def test_tool_calls_written_as_text_are_run() -> None:
+    text = 'Let me try: `{"name": "confirm_playlist", "parameters": {"proposal_id": "p1"}}`'
+    [call] = oc.calls_in_text(text, {"confirm_playlist": {}})
+    assert call["function"] == {"name": "confirm_playlist", "arguments": {"proposal_id": "p1"}}
+    assert oc.calls_in_text('{"name": "rm_rf", "parameters": {}}', {"confirm_playlist": {}}) == []
+    assert oc.calls_in_text("plain answer", {"confirm_playlist": {}}) == []
