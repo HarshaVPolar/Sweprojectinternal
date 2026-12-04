@@ -65,4 +65,4 @@ Every defect gets a GitHub issue (where possible) and a regression test named af
 
 Defects in the test setup rather than the product (found in H2): mutmut's sandbox lacked modules and files, the mutation workflow reported success when nothing was tested, and one test reloaded a module for every later test. All fixed; see `reports/H2-test-report.md` section 2.
 
-Live OAuth trial, 2026-12-04: passed with a test-user account (read-only scope); see reports/fix-live-oauth-test-report.md section 5. Open: #70 (a disabled API is reported as UPSTREAM_ERROR) and a live playlist write (S4-2).
+Live OAuth trial, 2026-12-04: passed with a test-user account (read-only scope); see reports/fix-live-oauth-test-report.md section 5. `make live-user --write` the same day: all 9 tools passed live, including creating a private playlist after approval in a real browser (927 units).

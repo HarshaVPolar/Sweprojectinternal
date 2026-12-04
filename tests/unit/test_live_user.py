@@ -107,7 +107,8 @@ def test_write_goes_through_the_approval_page(
     assert confirm.tool == "confirm_playlist"
     assert confirm.ok, confirm.detail
     assert lu.report(checks) in (0, 1)
-    assert "playlist:" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "playlist: https://www.youtube.com/playlist?list=" in out
 
 
 def test_make_target_runs_the_script() -> None:

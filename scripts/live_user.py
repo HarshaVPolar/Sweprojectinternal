@@ -112,7 +112,7 @@ def report(checks: list[Check]) -> int:
         print(f"{mark} {c.tool}: {c.spent} units{extra}")
     created = next((c for c in checks if c.tool == "confirm_playlist" and c.ok), None)
     if created is not None:
-        print(f"playlist: {created.data.get('url') or created.data.get('playlist_id')}")
+        print(f"playlist: {created.data.get('playlist_url') or created.data.get('playlist_id')}")
         print("It is private. Delete it in YouTube when you have looked at it.")
     total = sum(c.spent for c in checks)
     print(f"total: {total} units; {sum(c.ok for c in checks)} of {len(checks)} passed")
