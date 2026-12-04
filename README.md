@@ -28,6 +28,7 @@ Install and connect it to Claude Desktop, sign in, example prompts, approval, qu
 | `make docs` | regenerate docs/api/reference.md from the server and check the catalogue |
 | `make mutate` | mutation testing (Linux or macOS) |
 | `make local-check` | build, tests, server start and one read-only call |
+| `make web` | a basic browser front end on http://127.0.0.1:8765 (fixture mode; `--live` for real YouTube) |
 
 | Documentation | Where |
 |---|---|

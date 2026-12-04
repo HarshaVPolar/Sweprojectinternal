@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ytmcp</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #c00; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+  nav { border-right: 1px solid var(--line); padding: 16px; }
+  nav h1 { font-size: 18px; margin: 0 0 12px; }
+  nav h1 span { color: var(--accent); }
+  nav button { display: block; width: 100%; text-align: left; padding: 8px 10px; margin: 2px 0; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+  nav button:hover { background: #8882; }
+  nav button.on { background: #8883; font-weight: 600; }
+  main { padding: 24px 32px; max-width: 900px; }
+  h2 { margin-top: 0; font-family: ui-monospace, monospace; }
+  .desc { opacity: .8; white-space: pre-wrap; }
+  label { display: block; margin: 14px 0 4px; font-weight: 600; }
+  label small { font-weight: 400; opacity: .7; }
+  input, select, textarea { width: 100%; padding: 8px; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+  textarea { font-family: ui-monospace, monospace; min-height: 70px; }
+  .run { margin-top: 18px; padding: 9px 20px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .run:disabled { opacity: .5; }
+  pre { padding: 14px; border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 60vh; font-size: 13px; }
+  .err { border-color: var(--accent); }
+  .status { margin-top: 18px; font-weight: 600; }
+</style>
+</head>
+<body>
+<nav><h1>yt<span>mcp</span></h1><div id="list">Loading…</div></nav>
+<main id="main"><p>Pick a tool on the left.</p></main>
+<script>
+"use strict";
+let tools = [];
+const $ = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+
+async function load() {
+  const r = await fetch("/api/tools");
+  const list = document.getElementById("list");
+  if (!r.ok) { list.textContent = "Could not reach ytmcp."; return; }
+  tools = await r.json();
+  list.replaceChildren(...tools.map(t => $("button", { textContent: t.name, onclick: () => show(t) })));
+}
+
+function field(name, spec, required) {
+  // Resolve simple anyOf [X, null] (optional fields).
+  if (spec.anyOf) spec = { ...spec, ...(spec.anyOf.find(s => s.type !== "null") || {}) };
+  const hint = [spec.type, required ? "required" : "optional"].filter(Boolean).join(", ");
+  const label = $("label", {}, spec.title || name, " ", $("small", { textContent: `(${hint})` }));
+  let input;
+  if (spec.enum) {
+    input = $("select", {}, ...(required ? [] : [$("option", { value: "", textContent: "—" })]),
+      ...spec.enum.map(v => $("option", { value: v, textContent: v })));
+    if (spec.default !== undefined) input.value = spec.default;
+  } else if (spec.type === "boolean") {
+    input = $("select", {}, $("option", { value: "", textContent: "—" }), $("option", { value: "true", textContent: "true" }), $("option", { value: "false", textContent: "false" }));
+    if (spec.default !== undefined) input.value = String(spec.default);
+  } else if (spec.type === "array" || spec.type === "object") {
+    input = $("textarea", { placeholder: spec.type === "array" ? '["a", "b"]' : "{ }" });
+    if (spec.default !== undefined) input.value = JSON.stringify(spec.default);
+  } else {
+    input = $("input", { type: spec.type === "integer" || spec.type === "number" ? "number" : "text" });
+    if (spec.default !== undefined && spec.default !== null) input.value = spec.default;
+  }
+  input.dataset.name = name; input.dataset.type = spec.type || "string";
+  const box = $("div", {}, label, input);
+  if (spec.description) box.append($("small", { className: "desc", textContent: spec.description }));
+  return box;
+}
+
+function collect(form) {
+  const args = {};
+  for (const el of form.querySelectorAll("[data-name]")) {
+    const v = el.value.trim();
+    if (v === "") continue;
+    const t = el.dataset.type;
+    if (t === "integer" || t === "number") args[el.dataset.name] = Number(v);
+    else if (t === "boolean") args[el.dataset.name] = v === "true";
+    else if (t === "array" || t === "object") args[el.dataset.name] = JSON.parse(v);
+    else args[el.dataset.name] = v;
+  }
+  return args;
+}
+
+function show(tool) {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.textContent === tool.name));
+  const props = tool.schema.properties || {};
+  const req = new Set(tool.schema.required || []);
+  const form = $("form", {}, ...Object.entries(props).map(([n, s]) => field(n, s, req.has(n))));
+  const out = $("div");
+  const btn = $("button", { className: "run", type: "submit", textContent: "Run" });
+  form.append(btn);
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    let args;
+    try { args = collect(form); } catch (e) { out.replaceChildren($("pre", { className: "err", textContent: "Bad JSON: " + e.message })); return; }
+    btn.disabled = true; out.replaceChildren($("p", { textContent: "Running… (an approval page may open in a new tab)" }));
+    try {
+      const r = await fetch("/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tool: tool.name, arguments: args }) });
+      const data = await r.json();
+      const res = data.result ?? data;
+      const bad = !r.ok || data.isError || (res && res.ok === false);
+      out.replaceChildren($("div", { className: "status", textContent: bad ? "Error" : "OK" }),
+        $("pre", { className: bad ? "err" : "", textContent: JSON.stringify(res, null, 2) }));
+    } catch (e) {
+      out.replaceChildren($("pre", { className: "err", textContent: String(e) }));
+    } finally { btn.disabled = false; }
+  };
+  document.getElementById("main").replaceChildren($("h2", { textContent: tool.name }), $("p", { className: "desc", textContent: tool.description }), form, out);
+}
+load();
+</script>
+</body>
+</html>
