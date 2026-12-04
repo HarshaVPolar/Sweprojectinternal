@@ -85,3 +85,34 @@ def test_unknown_tools_are_not_called_and_loops_stop() -> None:
     reply = asyncio.run(oc.answer(session, chat, [], [], {"get_quota_status"}, False))
     assert session.calls == []
     assert "too many tool calls" in reply
+
+
+def test_live_and_signin_need_the_three_settings(capsys: pytest.CaptureFixture[str]) -> None:
+    env = {"YTMCP_PROVIDER": "fixture"}
+    assert asyncio.run(oc.command("/signin", env)) is None
+    assert "YT_API_KEY" in capsys.readouterr().out
+    assert asyncio.run(oc.command("/fixture", env)) == "fixture"
+
+
+def test_live_switches_mode_when_settings_are_present() -> None:
+    env = {
+        "YTMCP_PROVIDER": "fixture",
+        "YT_API_KEY": "k",
+        "YT_CLIENT_ID": "i",
+        "YT_CLIENT_SECRET": "s",
+    }
+    assert asyncio.run(oc.command("/live", env)) == "live"
+
+
+def test_signin_uses_ytmcp_oauth_and_reports_without_the_token(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(oc, "sign_in", lambda env: "signed in (read-only access)")
+    env = {
+        "YTMCP_PROVIDER": "fixture",
+        "YT_API_KEY": "k",
+        "YT_CLIENT_ID": "i",
+        "YT_CLIENT_SECRET": "s",
+    }
+    assert asyncio.run(oc.command("/signin", env)) == "live"
+    assert "signed in (read-only access)" in capsys.readouterr().out

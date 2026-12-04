@@ -11,6 +11,9 @@ asks for and feeds the results back. Everything stays local: Ollama runs on
 
 Writing a playlist still needs the approval page: confirm_playlist opens it in
 the browser and waits for you, exactly as with Claude Desktop.
+
+In the chat, /signin signs you in to Google and switches to live mode; /help
+lists the other commands (/status, /live, /fixture, /clear).
 """
 
 from __future__ import annotations
@@ -134,48 +137,148 @@ async def answer(
     return "(stopped after too many tool calls; try a more specific question)"
 
 
+LIVE_NEEDS = ("YT_API_KEY", "YT_CLIENT_ID", "YT_CLIENT_SECRET")
+
+HELP = """Commands:
+  /signin    sign in to Google in your browser, then switch to live mode
+  /status    show the mode and whether you are signed in
+  /live      use real YouTube (sign-in happens when a tool first needs it)
+  /fixture   use the recorded fixture data (no network, no sign-in)
+  /clear     forget the conversation so far
+  /help      this list
+  quit       stop"""
+
+
+def missing_live_settings(env: dict[str, str]) -> list[str]:
+    return [name for name in LIVE_NEEDS if not env.get(name)]
+
+
+def sign_in(env: dict[str, str]) -> str:
+    """Open Google's consent page and store the token, as ytmcp would on first use.
+
+    Uses ytmcp's own OAuthManager, so the token goes to the same keyring entry the
+    server reads; nothing is printed except the outcome.
+    """
+    from ytmcp.config import load_settings
+    from ytmcp.infra.oauth import READONLY
+    from ytmcp.server import build_runtime
+
+    settings = load_settings(env={**env, "YTMCP_PROVIDER": "live"})
+    rt = build_runtime(settings)
+    try:
+        rt.oauth.credentials([READONLY])
+        status = rt.oauth.auth_status()
+    finally:
+        rt.conn.close()
+    return "signed in (read-only access)" if status.has_token else "not signed in"
+
+
+def auth_line(env: dict[str, str]) -> str:
+    from ytmcp.config import load_settings
+    from ytmcp.server import build_runtime
+
+    rt = build_runtime(load_settings(env=env))
+    try:
+        status = rt.oauth.auth_status()
+    finally:
+        rt.conn.close()
+    if not status.has_token:
+        return "not signed in"
+    return "signed in, scopes: " + ", ".join(s.rsplit("/", 1)[-1] for s in status.scopes)
+
+
+async def command(text: str, env: dict[str, str]) -> str | None:
+    """Handle a /command. Returns the new mode to switch to, or None."""
+    cmd = text.split()[0].lower()
+    if cmd == "/help":
+        print(HELP)
+    elif cmd == "/status":
+        print(f"mode: {env['YTMCP_PROVIDER']}; {await asyncio.to_thread(auth_line, env)}")
+    elif cmd in ("/live", "/signin"):
+        missing = missing_live_settings(env)
+        if missing:
+            print(
+                "Live mode needs these set in this terminal first: "
+                + ", ".join(missing)
+                + ". Set them (see docs/user/guide.md, Setup), then start this chat again."
+            )
+            return None
+        if cmd == "/signin":
+            print("Opening Google sign-in in your browser...")
+            try:
+                print(await asyncio.to_thread(sign_in, env))
+            except Exception as exc:
+                print(f"Sign-in failed: {type(exc).__name__}: {exc}")
+                return None
+        return "live"
+    elif cmd == "/fixture":
+        return "fixture"
+    else:
+        print("Unknown command. " + HELP)
+    return None
+
+
+async def next_question(prompts: list[str] | None) -> str | None:
+    """The next line to handle, or None to stop (quit, end of input, --ask done)."""
+    if prompts is not None:
+        if not prompts:
+            return None
+        question = prompts.pop()
+        print(f"you> {question}")
+    else:
+        try:
+            question = (await asyncio.to_thread(input, "you> ")).strip()
+        except (EOFError, KeyboardInterrupt):
+            return None
+    return None if question.lower() in {"quit", "exit", "q"} else question
+
+
 async def run(args: argparse.Namespace) -> int:
     env = dict(os.environ)
     env["YTMCP_PROVIDER"] = "live" if args.live else "fixture"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "ytmcp"], env=env)
+    if args.live and missing_live_settings(env):
+        print("Live mode needs:", ", ".join(missing_live_settings(env)))
+        return 2
 
     def chat(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
         return ollama_chat(args.url, args.model, messages, tools)
 
-    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-        await session.initialize()
-        listed = (await session.list_tools()).tools
-        tools = to_ollama_tools(listed)
-        names = {t.name for t in listed}
-        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
-        print(
-            f"ytmcp + {args.model} ({env['YTMCP_PROVIDER']} mode, {len(names)} tools). "
-            "Type a question, or 'quit'."
-        )
-        prompts = [args.ask] if args.ask else None
-        while True:
-            if prompts is not None:
-                if not prompts:
-                    break
-                question = prompts.pop()
-                print(f"you> {question}")
-            else:
+    prompts = [args.ask] if args.ask else None
+    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    while True:  # one pass per mode; /live, /signin and /fixture restart ytmcp
+        params = StdioServerParameters(command=sys.executable, args=["-m", "ytmcp"], env=env)
+        switch_to: str | None = None
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            listed = (await session.list_tools()).tools
+            tools = to_ollama_tools(listed)
+            names = {t.name for t in listed}
+            print(
+                f"ytmcp + {args.model} ({env['YTMCP_PROVIDER']} mode, {len(names)} tools). "
+                "Type a question, /help, or 'quit'."
+            )
+            while switch_to is None:
+                question = await next_question(prompts)
+                if question is None:
+                    return 0
+                if not question:
+                    continue
+                if question.startswith("/"):
+                    if question.lower() == "/clear":
+                        del messages[1:]
+                        print("Conversation cleared.")
+                        continue
+                    switch_to = await command(question, env)
+                    continue
+                messages.append({"role": "user", "content": question})
                 try:
-                    question = (await asyncio.to_thread(input, "you> ")).strip()
-                except (EOFError, KeyboardInterrupt):
-                    break
-            if question.lower() in {"quit", "exit", "q"}:
-                break
-            if not question:
-                continue
-            messages.append({"role": "user", "content": question})
-            try:
-                reply = await answer(session, chat, messages, tools, names)
-            except urllib.error.URLError as exc:
-                print(f"Cannot reach Ollama at {args.url}: {exc}. Is `ollama serve` running?")
-                return 1
-            print(f"ai> {reply}\n")
-    return 0
+                    reply = await answer(session, chat, messages, tools, names)
+                except urllib.error.URLError as exc:
+                    print(f"Cannot reach Ollama at {args.url}: {exc}. Is `ollama serve` running?")
+                    return 1
+                print(f"ai> {reply}\n")
+        env["YTMCP_PROVIDER"] = switch_to
+        print(f"Restarting ytmcp in {switch_to} mode...")
 
 
 def main(argv: list[str] | None = None) -> int:
