@@ -1,5 +1,6 @@
 """Unit tests for ytmcp.infra.oauth helpers."""
 
+import os
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError
@@ -255,6 +256,28 @@ def test_authoriser_scopes_from_credentials(monkeypatch: pytest.MonkeyPatch) -> 
     )
     res2 = authorise([READONLY])
     assert res2.scopes == (READONLY,)
+
+
+def test_authoriser_accepts_extra_scopes_from_google(monkeypatch: pytest.MonkeyPatch) -> None:
+    """oauthlib raises Warning("Scope has changed") unless relaxed; earlier grants add scopes."""
+    monkeypatch.delenv("OAUTHLIB_RELAX_TOKEN_SCOPE", raising=False)
+    seen: list[str | None] = []
+
+    class Creds:
+        token = SECRET_AT
+        refresh_token = SECRET_RT
+        expiry = datetime(2026, 1, 15, 13, 0)
+        scopes = [READONLY, WRITE]
+
+    class Flow:
+        def run_local_server(self, **kwargs: object) -> Creds:
+            seen.append(os.environ.get("OAUTHLIB_RELAX_TOKEN_SCOPE"))
+            return Creds()
+
+    monkeypatch.setattr("ytmcp.infra.oauth._make_flow", lambda *a, **k: Flow())
+    result = build_default_authoriser("cid", "csecret")([READONLY])
+    assert seen == ["1"]
+    assert set(result.scopes) == {READONLY, WRITE}
 
 
 class _IncompleteCreds:

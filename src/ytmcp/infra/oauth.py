@@ -240,6 +240,10 @@ def build_default_authoriser(client_id: str, client_secret: str) -> Authoriser:
                 list(norm_scopes),
                 autogenerate_code_verifier=True,
             )
+            # Google may return more scopes than requested (include_granted_scopes
+            # adds earlier grants); oauthlib raises a bare Warning for that unless
+            # relaxed. The returned scopes are still checked below.
+            os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
             with contextlib.redirect_stdout(sys.stderr):
                 creds = flow.run_local_server(
                     host="127.0.0.1",
