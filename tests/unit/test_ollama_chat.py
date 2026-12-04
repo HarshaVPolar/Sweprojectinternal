@@ -198,3 +198,43 @@ def test_a_repeated_false_claim_is_replaced_by_the_facts() -> None:
     reply = asyncio.run(oc.answer(FakeSession(), chat, messages, [], {}, False, facts=facts))
     assert reply.startswith("No playlist has been created on YouTube.")
     assert "propose_playlist (ok)" in reply and "203 units" in reply
+
+
+def test_vague_playlist_requests_get_defaults() -> None:
+    args, assumed = oc.playlist_defaults({"topic": "linear algebra"})
+    assert args == {
+        "topic": "linear algebra",
+        "total_duration": 1800,
+        "max_video_duration": 600,
+        "language": "en",
+        "visibility": "private",
+    }
+    assert len(assumed) == 4
+
+
+def test_given_values_are_kept_and_made_consistent() -> None:
+    args, assumed = oc.playlist_defaults(
+        {"topic": "x", "total_duration": 300, "language": "fr", "visibility": "unlisted"}
+    )
+    assert args["language"] == "fr" and args["visibility"] == "unlisted"
+    assert args["total_duration"] == 300 and args["max_video_duration"] == 300
+    assert any("not longer than the playlist" in a for a in assumed)
+
+
+@pytest.mark.parametrize(
+    ("typed", "approved"),
+    [("yes", True), ("Y", True), ("no", False), ("", False), ("sure, go", False)],
+)
+def test_only_a_typed_yes_approves(typed: str, approved: bool) -> None:
+    assert oc.ask_human("Create playlist X?", read=lambda prompt: typed) is approved
+
+
+def test_elicitation_answers_the_gate_from_the_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    params = SimpleNamespace(mode="form", message="Create 'Linear algebra' with 3 videos?")
+    monkeypatch.setattr(oc, "ask_human", lambda message: True)
+    result = asyncio.run(oc.elicitation_callback(None, params))
+    assert result.action == "accept" and result.content == {"approve": True}
+    monkeypatch.setattr(oc, "ask_human", lambda message: False)
+    assert asyncio.run(oc.elicitation_callback(None, params)).action == "decline"
+    url = SimpleNamespace(mode="url", message="open this")
+    assert asyncio.run(oc.elicitation_callback(None, url)).action == "decline"
