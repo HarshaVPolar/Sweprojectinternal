@@ -37,6 +37,7 @@ Install and connect it to Claude Desktop, sign in, example prompts, approval, qu
 | Tests, results and defect log | docs/test/README.md, reports/ |
 | Requirement to code to test | docs/traceability.md |
 | Newcomer's guide | HANDOFF.md |
+| Demo script, comprehension drill, releasing | docs/demo/demo-script.md, docs/demo/drill.md, docs/release.md |
 
 ## Branching
 
